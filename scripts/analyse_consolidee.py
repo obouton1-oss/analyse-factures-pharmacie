@@ -1995,7 +1995,8 @@ def build_sheet_methodologie(wb):
         "- Exclusions : une molécule (tous dosages, d'après le groupe générique BDPM, colonne Y de 'Détail "
         "lignes') ou un CIP13, chacune avec son propre taux de remontée (vide = 0 %). Manque à gagner = CA "
         "exclu × (taux général − taux de la molécule).",
-        "- Apixaban : boîtes d'Eliquis vendues en 2026 à saisir ; prix du générique tiré de la BDPM, prix "
+        "- Apixaban : boîtes d'Eliquis vendues en 2026 à saisir (non extraites des factures : les documents "
+        "OCP ne contiennent que les génériques) ; prix du générique tiré de la BDPM, prix "
         "d'achat brut HT recalculé (prix fabricant + marge grossiste) et modifiable. La projection 2027 ramène "
         "l'assiette analysée sur 12 mois et y ajoute le CA apixaban estimé.",
         "",
@@ -3040,7 +3041,7 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
 
     D = "'Détail lignes'"
     rg = lambda c: f"{D}!${c}$2:${c}${n_detail}"
-    PER, CIP, LIB, LAB, TYP, REM, QTE, CA, RMS, EXB, EXE, MOL, ANN = (rg(c) for c in "ABCDFHJLNSUYZ")
+    PER, CIP, LIB, LAB, TYP, REM, CA, RMS, EXB, EXE, MOL, ANN = (rg(c) for c in "ABCDFHLNSUYZ")
     base = (f'{LAB},$B$5,{TYP},"Générique (répertoire)",{REM},"<>{NON_REMBOURSE}",'
             f'{EXB},"{EXCL_NON}",{EXE},"{EXCL_NON}",{ANN},$K$6')
     EUR, PCT = EUR_FMT, '0.0%'
@@ -3199,7 +3200,7 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
     ws.row_dimensions[r5 + 1].height = 40
     hr5 = r5 + 2
     headers5 = ["Présentation Eliquis", "CIP13 Eliquis", "Prix public Eliquis hors honoraires TTC (€)",
-                "Boîtes d'Eliquis achetées (factures, année analysée)", "Boîtes vendues en 2026 (à saisir)",
+                "Boîtes vendues en 2026 (à saisir)",
                 "Prix public générique hors honoraires TTC (€)", "Prix d'achat brut HT du générique (€)",
                 "Prix d'achat moyen constaté sur vos factures (€)", "CA générique estimé 2027 (€)"]
     for i, h in enumerate(headers5, start=1):
@@ -3216,29 +3217,29 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
         ws.cell(row=r, column=1, value=p["libelle"])
         ws.cell(row=r, column=2, value=p["cip"])
         ws.cell(row=r, column=3, value=p["prix_eliquis"]).number_format = EUR
-        ws.cell(row=r, column=4, value=f'=SUMIFS({QTE},{CIP},"{p["cip"]}",{ANN},$K$6)').number_format = "#,##0"
-        _saisie(ws.cell(row=r, column=5), "#,##0")
-        ws.cell(row=r, column=6, value=p["prix_generique_public"]).number_format = EUR
-        ws.cell(row=r, column=7, value=p["prix_achat_generique"])
-        _saisie(ws.cell(row=r, column=7), EUR)
-        ws.cell(row=r, column=8, value=p["prix_constate"] if p["prix_constate"] else "—").number_format = EUR
-        ws.cell(row=r, column=9, value=f"=N(E{r})*N(G{r})*$B${h_sub}*$B${h_part}").number_format = EUR
-        for c in (1, 2, 3, 4, 6, 8, 9):
+        # Quantités d'Eliquis : saisies, pas extraites — les documents OCP
+        # (BO-OFFREM) ne contiennent que les génériques sous offre.
+        _saisie(ws.cell(row=r, column=4), "#,##0")
+        ws.cell(row=r, column=5, value=p["prix_generique_public"]).number_format = EUR
+        ws.cell(row=r, column=6, value=p["prix_achat_generique"])
+        _saisie(ws.cell(row=r, column=6), EUR)
+        ws.cell(row=r, column=7, value=p["prix_constate"] if p["prix_constate"] else "—").number_format = EUR
+        ws.cell(row=r, column=8, value=f"=N(D{r})*N(F{r})*$B${h_sub}*$B${h_part}").number_format = EUR
+        for c in (1, 2, 3, 5, 7, 8):
             ws.cell(row=r, column=c).font = NORMAL_FONT
             ws.cell(row=r, column=c).border = THIN_BORDER
-        ws.cell(row=r, column=8).alignment = Alignment(horizontal="right")
+        ws.cell(row=r, column=7).alignment = Alignment(horizontal="right")
     if not presentations:
         ws.cell(row=a1, column=1, value="Aucune présentation d'Eliquis avec prix dans la BDPM.").font = NOTE_FONT
     ws.cell(row=ta, column=1, value="TOTAL")
-    for c in (4, 5, 9):
+    for c in (4, 8):
         L = get_column_letter(c)
         ws.cell(row=ta, column=c, value=f"=SUM({L}{a1}:{L}{an})")
-    for c in range(1, 10):
+    for c in range(1, 9):
         cell = ws.cell(row=ta, column=c)
         cell.font, cell.fill, cell.border = BOLD_FONT, TOTAL_FILL, THIN_BORDER
     ws.cell(row=ta, column=4).number_format = "#,##0"
-    ws.cell(row=ta, column=5).number_format = "#,##0"
-    ws.cell(row=ta, column=9).number_format = EUR
+    ws.cell(row=ta, column=8).number_format = EUR
 
     _ligne(ws, h_sub, "Taux de substitution visé en 2027",
            note="Part des boîtes d'apixaban délivrées en générique. 100 % = toutes : à ajuster.")
@@ -3257,8 +3258,8 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
 
     rr = h_taux + 2
     resultats = [
-        ("CA générique apixaban estimé 2027 (€)", f"=I{ta}", EUR, True),
-        ("Remise promise sur l'apixaban (€)", f"=I{ta}*B{h_taux}", EUR, False),
+        ("CA générique apixaban estimé 2027 (€)", f"=H{ta}", EUR, True),
+        ("Remise promise sur l'apixaban (€)", f"=H{ta}*B{h_taux}", EUR, False),
         ("Apixaban générique déjà dans l'assiette analysée (€)",
          f'=SUMIFS({CA},{base},{MOL},"{MOLECULE_APIXABAN}")', EUR, False),
         ("Assiette sur 12 mois hors apixaban (€)", f"=IFERROR(($B$12-B{rr + 2})*12/$B$9,0)", EUR, False),
