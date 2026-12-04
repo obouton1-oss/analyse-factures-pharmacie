@@ -326,6 +326,7 @@ def _enrichir_ligne(r, periode, canal, bdpm, brand, is_gen):
     """
     nat = bdpm.nature(r["cip13"])
     groupe_id, groupe_libelle = bdpm.groupe_generique(r["cip13"])
+    molecule = molecule_depuis_groupe(groupe_libelle)
     hyb = nat.get("hybride") or {}
     exclu, detail_exclu = exclusion_base_remise(r["cip13"])
     repertoire = nat["repertoire"]
@@ -368,6 +369,7 @@ def _enrichir_ligne(r, periode, canal, bdpm, brand, is_gen):
         "hybride_role": hyb.get("role") or "",
         "groupe_id": groupe_id,
         "groupe_libelle": groupe_libelle,
+        "molecule": molecule,
         "fabricant_titulaire": bdpm.fabricant(r["cip13"]),
         # Exclusion de l'assiette de remontée de remise (cf.
         # EXCLUSIONS_BASE_REMISE). N'affecte ni le CA, ni l'analyse de
@@ -674,6 +676,9 @@ def build_sheet_detail(wb, all_rows):
         "Exclu assiette EG", "Motif exclusion EG",
         # Colonnes W / X : rattrapage de remise TEVA.
         "Palier rattrapage Teva", "Trimestre",
+        # Colonnes Y / Z : onglet Simulation remise (exclusion d'une molécule
+        # tous dosages confondus, filtre par année).
+        "Molécule (DCI)", "Année",
     ]
     ws.append(headers)
     style_header_row(ws, 1, len(headers))
@@ -692,6 +697,8 @@ def build_sheet_detail(wb, all_rows):
             r.get("motif_exclusion_eg", ""),
             palier_teva(r),
             trimestre_de(r.get("periode")),
+            r.get("molecule", ""),
+            annee_de(r.get("periode")),
         ])
 
     n = len(all_rows) + 1
@@ -709,7 +716,7 @@ def build_sheet_detail(wb, all_rows):
 
     widths = {"A": 10, "B": 15, "C": 32, "D": 20, "E": 30, "F": 22, "G": 24,
               "H": 16, "I": 9, "J": 9, "K": 12, "L": 12, "M": 10, "N": 12,
-              "O": 35, "P": 26, "Q": 12, "R": 16, "S": 17, "T": 34, "U": 16, "V": 32, "W": 16, "X": 11}
+              "O": 35, "P": 26, "Q": 12, "R": 16, "S": 17, "T": 34, "U": 16, "V": 32, "W": 16, "X": 11, "Y": 26, "Z": 8}
     autosize(ws, widths)
     ws.freeze_panes = "A2"
     return ws, n
@@ -1981,6 +1988,17 @@ def build_sheet_methodologie(wb):
         "- Les sous-totaux par laboratoire de l'onglet 'Fuite Biogaran' (CA brut / CA "
         "remisé) permettent de voir en un coup d'œil chez qui la fuite se concentre.",
         "",
+        "SIMULATION DE REMISE (onglet 'Simulation remise')",
+        "- Pour un génériqueur au choix : assiette (génériques du répertoire, remboursables, tous canaux, "
+        "hors références déjà exclues des assiettes Biogaran et EG), remise promise au taux saisi, comparaison "
+        "avec un montant annoncé par le laboratoire.",
+        "- Exclusions : une molécule (tous dosages, d'après le groupe générique BDPM, colonne Y de 'Détail "
+        "lignes') ou un CIP13, chacune avec son propre taux de remontée (vide = 0 %). Manque à gagner = CA "
+        "exclu × (taux général − taux de la molécule).",
+        "- Apixaban : boîtes d'Eliquis vendues en 2026 à saisir ; prix du générique tiré de la BDPM, prix "
+        "d'achat brut HT recalculé (prix fabricant + marge grossiste) et modifiable. La projection 2027 ramène "
+        "l'assiette analysée sur 12 mois et y ajoute le CA apixaban estimé.",
+        "",
         "CLASSIFICATION DES OFFRES",
         "- Le mapping offre -> génériqueur est construit à partir de la table "
         "'Total Remise en % par fournisseur et par offre' imprimée en fin de "
@@ -2794,6 +2812,477 @@ def build_sheet_fuite_sandoz(wb, info):
     ws.freeze_panes = f"B{h1 + 1}"
 
 
+# ---------------------------------------------------------------------------
+# Onglet « Simulation remise » (demande pharmacien du 04/12/2026)
+# ---------------------------------------------------------------------------
+# Simulation, pour un génériqueur au choix, de :
+#   - la remise promise sur l'assiette (taux et/ou montant annoncé) ;
+#   - l'impact de l'exclusion d'une liste de molécules ou de CIP13, chaque
+#     exclusion pouvant être remontée à un taux réduit (0 % par défaut) ;
+#   - la projection 2027 de l'apixaban (générique d'Eliquis, commercialisé
+#     depuis le 20/11/2026) à partir des boîtes vendues en 2026.
+# Tout est en formules sur 'Détail lignes' : changer un paramètre dans Excel
+# recalcule l'onglet, sans relancer l'analyse.
+
+# Mots de sel / d'hydratation retirés du nom de molécule (les sels entre
+# parenthèses sont retirés par ailleurs).
+MOTS_SELS = {
+    "CHLORHYDRATE", "DICHLORHYDRATE", "MAGNESIQUE", "SODIQUE", "CALCIQUE", "POTASSIQUE",
+    "MONOSODIQUE", "DISODIQUE", "TRIHYDRATE", "TRIHYDRATEE", "DIHYDRATE", "DIHYDRATEE",
+    "MONOHYDRATE", "MONOHYDRATEE", "HEMIHYDRATE", "SESQUIHYDRATE", "HYDRATE", "HYDRATEE",
+    "ANHYDRE",
+}
+UNITES_DOSAGE = re.compile(
+    r"^(mg|g|µg|ug|mcg|ng|kg|ml|l|ui|u\.i\.|mui|%|mmol|meq|microgrammes?|milligrammes?|"
+    r"grammes?|pour|cent|dose|doses|unites?|heures?|h)(/.*)?[.,;]?$", re.I)
+
+
+def molecule_depuis_groupe(libelle):
+    """Molécule (DCI) d'un groupe générique BDPM, sans dosage ni sel, en
+    majuscules sans accents : « AMLODIPINE (BESILATE D') 5 mg - AMLOR 5 mg,
+    gélule. » -> « AMLODIPINE » ; associations jointes par « + ». Sert à
+    exclure une molécule tous dosages confondus (onglet Simulation remise)."""
+    if not libelle:
+        return ""
+    substances = libelle.split(" - ")[0]
+    composants = []
+    for comp in re.split(r"\s\+\s?", substances):
+        parties = re.split(r"[ée]quival\w*\s+[àa]\s+", comp, maxsplit=1, flags=re.I)
+        for partie in reversed(parties):   # la substance « équivalente » d'abord
+            partie = re.sub(r"\([^)]*\)?", " ", partie)
+            mots = [w for w in partie.split()
+                    if not re.match(r"^[\d,.]", w) and not UNITES_DOSAGE.match(w)
+                    and _sans_accents_maj(w).strip(".,;") not in MOTS_SELS]
+            nom = _sans_accents_maj(" ".join(mots)).strip(" .,;-")
+            if nom:
+                break
+        if nom and nom not in composants:
+            composants.append(nom)
+    return " + ".join(composants)
+
+
+def annee_de(periode):
+    """'MM/AAAA' -> AAAA (int), None si période inconnue."""
+    if "/" not in (periode or ""):
+        return None
+    try:
+        return int(periode.split("/")[1])
+    except ValueError:
+        return None
+
+
+# Prix d'achat d'un générique à partir de son prix public (BDPM).
+# Prix public HT = PFHT + marge grossiste + marge officinale (marge dégressive
+# lissée, calculée sur le PFHT) ; TVA 2,1 %. Vérifié au centime sur une ligne
+# Alliance d'Eliquis 5 mg B/60 (prix public 58,95 € -> prix facturé 54,53 € HT).
+TVA_REMBOURSABLE = 0.021
+TRANCHES_MDL = ((1.91, 0.10), (22.90, 0.07), (150.00, 0.055), (1930.00, 0.05))
+MARGE_GROSSISTE_TAUX, MARGE_GROSSISTE_PLAFOND, MARGE_GROSSISTE_SEUIL = 0.0693, 32.50, 468.97
+MARGE_GROSSISTE_MINI_2026 = 0.30
+MARGE_GROSSISTE_MINI_2027 = 0.22   # arrêté du 3 août 2026, à partir du 20/01/2027
+
+
+def marge_officine(pfht):
+    marge, bas = 0.0, 0.0
+    for haut, taux in TRANCHES_MDL:
+        if pfht > bas:
+            marge += (min(pfht, haut) - bas) * taux
+        bas = haut
+    return marge
+
+
+def marge_grossiste(pfht, minimum=MARGE_GROSSISTE_MINI_2026):
+    if pfht > MARGE_GROSSISTE_SEUIL:
+        return MARGE_GROSSISTE_PLAFOND
+    return min(max(pfht * MARGE_GROSSISTE_TAUX, minimum), MARGE_GROSSISTE_PLAFOND)
+
+
+def pfht_depuis_prix_public(prix_ttc_hors_honoraire):
+    """Prix fabricant HT correspondant à un prix public TTC hors honoraire
+    (barème grossiste en vigueur avant le 20/01/2027)."""
+    cible = prix_ttc_hors_honoraire / (1 + TVA_REMBOURSABLE)
+    bas, haut = 0.0, cible
+    for _ in range(80):
+        milieu = (bas + haut) / 2
+        if milieu + marge_grossiste(milieu) + marge_officine(milieu) < cible:
+            bas = milieu
+        else:
+            haut = milieu
+    return (bas + haut) / 2
+
+
+def _nb_unites(presentation):
+    """« plaquette(s) ... de 60 comprimé(s) » ou « 60 plaquette(s) ... de 1
+    comprimé(s) » -> 60."""
+    m_cp = re.search(r"(\d+)\s*comprim", presentation or "")
+    if not m_cp:
+        return None
+    m_pl = re.match(r"\s*(\d+)\s+plaquette", presentation or "")
+    return int(m_cp.group(1)) * (int(m_pl.group(1)) if m_pl else 1)
+
+
+def _dosage_mg(denomination):
+    m = re.search(r"(\d+(?:,\d+)?)\s*mg", denomination or "")
+    return m.group(1) + " mg" if m else ""
+
+
+MOLECULE_APIXABAN = "APIXABAN"
+
+
+def presentations_apixaban(bdpm, all_rows):
+    """Présentations d'Eliquis en comprimés ayant un prix public (BDPM), avec
+    le prix du générique de même dosage et même conditionnement."""
+    eliquis, generiques = [], defaultdict(list)
+    for cip, cis in bdpm.cip13_to_cis.items():
+        den = bdpm.cis_to_denomination.get(cis, "")
+        prix = bdpm.prix_public(cip)
+        if prix is None or "comprim" not in den.lower():
+            continue
+        cle = (_dosage_mg(den), _nb_unites(bdpm.presentation(cip)))
+        if den.upper().startswith("ELIQUIS"):
+            eliquis.append((cle, cip, prix))
+        elif den.upper().startswith("APIXABAN"):
+            generiques[cle].append((cip, prix))
+    # Prix moyen réellement facturé (tous génériqueurs), par conditionnement.
+    achats = defaultdict(lambda: [0.0, 0.0])
+    cip_vers_cle = {cip: cle for cle, lst in generiques.items() for cip, _ in lst}
+    for r in all_rows:
+        cle = cip_vers_cle.get(cle_cip13(r.get("cip13")))
+        if cle and (r.get("qte_fact") or 0) > 0:
+            achats[cle][0] += r.get("ca_ppht") or 0
+            achats[cle][1] += r["qte_fact"]
+    lignes = []
+    for cle, cip, prix in sorted(eliquis, key=lambda e: (float(e[0][0].split()[0].replace(",", ".") or 0),
+                                                          -(e[0][1] or 0))):
+        prix_gen = [p for _, p in generiques.get(cle, [])]
+        prix_gen_public = max(set(prix_gen), key=prix_gen.count) if prix_gen else None
+        pfht = pfht_depuis_prix_public(prix_gen_public) if prix_gen_public else None
+        ca, qte = achats.get(cle, (0.0, 0.0))
+        lignes.append({
+            "cip": cip,
+            "libelle": f"ELIQUIS {cle[0]} cp, boîte de {cle[1]}",
+            "prix_eliquis": prix,
+            "prix_generique_public": prix_gen_public,
+            "prix_generique_unique": len(set(prix_gen)) <= 1,
+            "pfht_generique": pfht,
+            "prix_achat_generique": (round(pfht + marge_grossiste(pfht, MARGE_GROSSISTE_MINI_2027), 2)
+                                     if pfht else None),
+            "prix_constate": round(ca / qte, 2) if qte else None,
+        })
+    return lignes
+
+
+COULEUR_SAISIE = "FFF9DB"
+POLICE_SAISIE = Font(name=FONT_NAME, size=10, bold=True, color="1F4E9E")
+NOTE_FONT = Font(name=FONT_NAME, italic=True, size=9, color="666666")
+NB_LIGNES_EXCLUSION = 20
+
+
+def _saisie(cell, fmt=None):
+    cell.fill = PatternFill("solid", start_color=COULEUR_SAISIE, end_color=COULEUR_SAISIE)
+    cell.font = POLICE_SAISIE
+    cell.border = THIN_BORDER
+    if fmt:
+        cell.number_format = fmt
+
+
+def _ligne(ws, row, libelle, formule=None, fmt=None, note=None, gras=False):
+    ws.cell(row=row, column=1, value=libelle).font = BOLD_FONT if gras else NORMAL_FONT
+    if formule is not None:
+        c = ws.cell(row=row, column=2, value=formule)
+        c.font = BOLD_FONT if gras else NORMAL_FONT
+        c.border = THIN_BORDER
+        if fmt:
+            c.number_format = fmt
+    if note:
+        ws.cell(row=row, column=3, value=note).font = NOTE_FONT
+
+
+def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
+    from openpyxl.worksheet.datavalidation import DataValidation
+    import datetime
+
+    ws = wb.create_sheet("Simulation remise")
+    ws["A1"] = "Simulation de remise génériqueur — exclusions de molécules et apixaban"
+    ws["A1"].font = TITLE_FONT
+    ws["A2"] = ("Cellules jaunes à saisir : tout le reste se recalcule dans Excel. Assiette = génériques du "
+                "répertoire, remboursables, du génériqueur choisi, tous canaux, hors références déjà exclues "
+                "des assiettes Biogaran et EG (même définition que les onglets Assiette remise).")
+    ws["A2"].font = SUBTITLE_FONT
+
+    # --- Listes (onglet masqué) : molécules, génériqueurs, mois couverts ---
+    li = wb.create_sheet("Listes")
+    molecules = sorted({r.get("molecule") for r in all_rows
+                        if r.get("molecule") and r.get("est_genericqueur")
+                        and r.get("type_medicament") == "Générique (répertoire)"})
+    labos = sorted({r["genericqueur"] for r in all_rows
+                    if r.get("est_genericqueur") and r.get("type_medicament") == "Générique (répertoire)"})
+    mois_par_annee = defaultdict(set)
+    for r in all_rows:
+        a = annee_de(r.get("periode"))
+        if a:
+            mois_par_annee[a].add(r["periode"])
+    annees = sorted(mois_par_annee)
+    li["A1"], li["C1"], li["E1"], li["F1"] = "Molécules", "Génériqueurs", "Année", "Mois couverts"
+    for i, m in enumerate(molecules, start=2):
+        li.cell(row=i, column=1, value=m)
+    for i, l in enumerate(labos, start=2):
+        li.cell(row=i, column=3, value=l)
+    for i, a in enumerate(annees, start=2):
+        li.cell(row=i, column=5, value=a)
+        li.cell(row=i, column=6, value=len(mois_par_annee[a]))
+    li.cell(row=len(annees) + 2, column=5, value="Toutes")
+    li.cell(row=len(annees) + 2, column=6, value=len(set().union(*mois_par_annee.values())) if annees else 12)
+    fin_mol = max(2, len(molecules) + 1)
+    fin_lab = max(2, len(labos) + 1)
+    fin_an = len(annees) + 2
+    li.sheet_state = "hidden"
+
+    D = "'Détail lignes'"
+    rg = lambda c: f"{D}!${c}$2:${c}${n_detail}"
+    PER, CIP, LIB, LAB, TYP, REM, QTE, CA, RMS, EXB, EXE, MOL, ANN = (rg(c) for c in "ABCDFHJLNSUYZ")
+    base = (f'{LAB},$B$5,{TYP},"Générique (répertoire)",{REM},"<>{NON_REMBOURSE}",'
+            f'{EXB},"{EXCL_NON}",{EXE},"{EXCL_NON}",{ANN},$K$6')
+    EUR, PCT = EUR_FMT, '0.0%'
+
+    # --- 1. Paramètres ---
+    _titre_section(ws, 4, "1. Paramètres", 9)
+    _ligne(ws, 5, "Génériqueur", note="Choisir dans la liste.")
+    ws["B5"] = "BIOGARAN" if "BIOGARAN" in labos else (labos[0] if labos else "")
+    _saisie(ws["B5"])
+    _ligne(ws, 6, "Année analysée", note="Année des factures prises en compte, ou « Toutes ».")
+    ws["B6"] = annees[-1] if annees else "Toutes"
+    _saisie(ws["B6"], "0")
+    _ligne(ws, 7, "Taux de remise promis sur l'assiette",
+           note="Taux annoncé par le génériqueur. Pré-rempli au plafond légal de 40 % : à remplacer.")
+    ws["B7"] = PLAFOND_REMISE_GENERIQUES
+    _saisie(ws["B7"], PCT)
+    _ligne(ws, 8, "Montant de remise annoncé par le labo (€) — facultatif",
+           note="Pour comparer avec le calcul ; laisser vide si le labo n'a pas donné de montant.")
+    _saisie(ws["B8"], EUR)
+    _ligne(ws, 9, "Nombre de mois couverts par les factures",
+           note="Calculé d'après les factures de l'année choisie ; sert à ramener les montants sur 12 mois.")
+    ws["B9"] = f"=IFERROR(VLOOKUP(B6,Listes!$E$2:$F${fin_an},2,FALSE),12)"
+    _saisie(ws["B9"], "0")
+    # Cellule technique (colonne K masquée) : critère année des SUMIFS.
+    ws["K6"] = '=IF(B6="Toutes","<>",B6)'
+
+    # --- 2. Assiette actuelle ---
+    _titre_section(ws, 11, "2. Assiette actuelle (factures analysées)", 9)
+    _ligne(ws, 12, "Assiette de remise (€)", f"=SUMIFS({CA},{base})", EUR, gras=True)
+    _ligne(ws, 13, "Remise déjà facturée sur l'assiette (€)", f"=SUMIFS({RMS},{base})", EUR)
+    _ligne(ws, 14, "Taux de remise facturé pondéré", "=IFERROR(B13/B12,0)", PCT)
+    _ligne(ws, 15, "Remise promise au taux promis, sans exclusion (€)", "=B12*B7", EUR)
+    _ligne(ws, 16, "Taux correspondant au montant annoncé", '=IF(B8="","",IFERROR(B8/B12,""))', PCT,
+           note="Montant annoncé ÷ assiette.")
+
+    # --- 3. Exclusions ---
+    _titre_section(ws, 18, "3. Molécules exclues de l'assiette ou remontées à un taux réduit", 9)
+    ws["A19"] = ("Colonne B : taper les premières lettres de la molécule et la choisir dans la liste (tous dosages "
+                 "et conditionnements), ou saisir un CIP13 (une seule présentation). Colonne G : taux de remontée "
+                 "consenti sur cette molécule ; vide = 0 % (exclusion totale). Ne pas saisir une molécule et l'un "
+                 "de ses CIP13 : la même ligne serait comptée deux fois.")
+    ws["A19"].font = NOTE_FONT
+    ws["A19"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells("A19:I19")
+    ws.row_dimensions[19].height = 40
+    hr = 20
+    headers = ["N°", "Molécule ou CIP13", "Désignation trouvée", "Lignes de facture", "CA sur l'assiette (€)",
+               "Remise déjà facturée (€)", "Taux de remontée sur cette molécule",
+               "Remise promise sur la molécule (€)", "Manque à gagner vs taux général (€)"]
+    for i, h in enumerate(headers, start=1):
+        ws.cell(row=hr, column=i, value=h).alignment = Alignment(horizontal="center", vertical="center",
+                                                                 wrap_text=True)
+    style_header_row(ws, hr, len(headers))
+    ws.row_dimensions[hr].height = 44
+    p1 = hr + 1
+    pn = p1 + NB_LIGNES_EXCLUSION - 1
+    for r in range(p1, pn + 1):
+        k = f"$K{r}"
+        crit = lambda col: f'IF({k}="CIP",{col}({{s}}{base},{CIP},$B{r}),{col}({{s}}{base},{MOL},$B{r}))'
+        ws.cell(row=r, column=1, value=r - p1 + 1).font = NORMAL_FONT
+        _saisie(ws.cell(row=r, column=2), "@")
+        ws.cell(row=r, column=3, value=(
+            f'=IF({k}="","",IF({k}="CIP",IFERROR(INDEX({LIB},MATCH($B{r}&"",{CIP},0)),"CIP absent des factures"),'
+            f'IF(COUNTIF(Listes!$A$2:$A${fin_mol},$B{r})=0,"Molécule absente de la liste",'
+            f'IF($D{r}=0,"Aucun achat de ce génériqueur sur l\'assiette","Molécule, tous dosages"))))'))
+        ws.cell(row=r, column=4, value=f'=IF({k}="","",' + crit("COUNTIFS").replace("{s}", "") + ")")
+        ws.cell(row=r, column=5, value=f'=IF({k}="","",' + crit("SUMIFS").replace("{s}", CA + ",") + ")")
+        ws.cell(row=r, column=6, value=f'=IF({k}="","",' + crit("SUMIFS").replace("{s}", RMS + ",") + ")")
+        _saisie(ws.cell(row=r, column=7), PCT)
+        ws.cell(row=r, column=8, value=f'=IF({k}="","",E{r}*N(G{r}))')
+        ws.cell(row=r, column=9, value=f'=IF({k}="","",E{r}*($B$7-N(G{r})))')
+        ws.cell(row=r, column=11, value=f'=IF(B{r}="","",IF(AND(LEN(B{r})=13,ISNUMBER(--B{r})),"CIP","MOL"))')
+        for c in (1, 3, 4, 5, 6, 8, 9):
+            ws.cell(row=r, column=c).border = THIN_BORDER
+            ws.cell(row=r, column=c).font = NORMAL_FONT
+        for c in (5, 6, 8, 9):
+            ws.cell(row=r, column=c).number_format = EUR
+    tx = pn + 1
+    ws.cell(row=tx, column=1, value="TOTAL")
+    for c in (4, 5, 6, 8, 9):
+        L = get_column_letter(c)
+        ws.cell(row=tx, column=c, value=f"=SUM({L}{p1}:{L}{pn})")
+    ws.cell(row=tx, column=7, value=f"=IFERROR(H{tx}/E{tx},0)")
+    for c in range(1, 10):
+        cell = ws.cell(row=tx, column=c)
+        cell.font, cell.fill, cell.border = BOLD_FONT, TOTAL_FILL, THIN_BORDER
+        if c in (5, 6, 8, 9):
+            cell.number_format = EUR
+    ws.cell(row=tx, column=7).number_format = PCT
+
+    dv_mol = DataValidation(type="list", formula1=f"=Listes!$A$2:$A${fin_mol}", allow_blank=True,
+                            showErrorMessage=False)
+    dv_mol.add(f"B{p1}:B{pn}")
+    dv_lab = DataValidation(type="list", formula1=f"=Listes!$C$2:$C${fin_lab}", allow_blank=False)
+    dv_lab.add("B5")
+    dv_an = DataValidation(type="list", formula1=f"=Listes!$E$2:$E${fin_an}", allow_blank=False)
+    dv_an.add("B6")
+    dv_pct = DataValidation(type="decimal", operator="between", formula1="0", formula2="1", allow_blank=True,
+                            error="Saisir un pourcentage entre 0 % et 100 %.", errorTitle="Taux")
+    dv_pct.add("B7")
+    dv_pct.add(f"G{p1}:G{pn}")
+    for dv in (dv_mol, dv_lab, dv_an, dv_pct):
+        ws.add_data_validation(dv)
+
+    # --- 4. Impact ---
+    r0 = tx + 2
+    _titre_section(ws, r0, "4. Impact des exclusions sur la remise", 9)
+    hr4 = r0 + 1
+    for i, h in enumerate(["", "Sans exclusion", "Avec exclusions", "Écart"], start=1):
+        ws.cell(row=hr4, column=i, value=h)
+    style_header_row(ws, hr4, 4)
+    lignes4 = [
+        ("Assiette remisée au taux général (€)", "=$B$12", f"=$B$12-E{tx}", EUR),
+        ("CA exclu ou remonté à taux réduit (€)", "=0", f"=E{tx}", EUR),
+        ("Remise promise totale (€)", "=$B$12*$B$7", f"=($B$12-E{tx})*$B$7+H{tx}", EUR),
+        ("Taux de remise effectif sur l'ensemble de l'assiette", "=IFERROR(B{p}/$B$12,0)",
+         "=IFERROR(C{p}/$B$12,0)", PCT),
+        ("Remise déjà facturée (€)", "=$B$13", "=$B$13", EUR),
+        ("Complément à percevoir (€)", "=MAX(0,B{p2}-B{p1})", "=MAX(0,C{p2}-C{p1})", EUR),
+        ("Écart avec le montant annoncé par le labo (€)", '=IF($B$8="","",B{p2}-$B$8)',
+         '=IF($B$8="","",C{p2}-$B$8)', EUR),
+        ("Remise promise ramenée sur 12 mois (€)", "=IFERROR(B{p2}*12/$B$9,0)", "=IFERROR(C{p2}*12/$B$9,0)", EUR),
+    ]
+    rows4 = {}
+    for i, (lib, fb, fc, fmt) in enumerate(lignes4):
+        r = hr4 + 1 + i
+        rows4[i] = r
+        fb = fb.format(p=r - 1, p1=r - 1, p2=rows4.get(2, r))
+        fc = fc.format(p=r - 1, p1=r - 1, p2=rows4.get(2, r))
+        ws.cell(row=r, column=1, value=lib).font = BOLD_FONT if i in (2, 5) else NORMAL_FONT
+        ws.cell(row=r, column=2, value=fb)
+        ws.cell(row=r, column=3, value=fc)
+        ws.cell(row=r, column=4, value=(f'=IF(OR(B{r}="",C{r}=""),"",C{r}-B{r})'))
+        for c in (2, 3, 4):
+            cell = ws.cell(row=r, column=c)
+            cell.number_format, cell.border = fmt, THIN_BORDER
+            cell.font = BOLD_FONT if i in (2, 5) else NORMAL_FONT
+    r_promise = rows4[2]
+    fin4 = rows4[len(lignes4) - 1]
+    ws.cell(row=fin4 + 1, column=1, value=(
+        "Complément à percevoir = remise promise − remise déjà facturée sur toutes les lignes de l'assiette. "
+        "Écart positif avec le montant annoncé = le calcul donne plus que l'annonce du labo.")).font = NOTE_FONT
+    ws.merge_cells(start_row=fin4 + 1, start_column=1, end_row=fin4 + 1, end_column=9)
+
+    # --- 5. Apixaban ---
+    presentations = presentations_apixaban(bdpm, all_rows)
+    r5 = fin4 + 3
+    _titre_section(ws, r5, "5. Apixaban (générique d'Eliquis, commercialisé depuis le 20/11/2026) — projection 2027", 9)
+    ws.cell(row=r5 + 1, column=1, value=(
+        f"Prix publics : BDPM au {datetime.date.today():%d/%m/%Y}. Prix d'achat brut HT du générique = prix "
+        "fabricant HT (déduit du prix public par le barème de marge officinale) + marge grossiste 6,93 % "
+        "(minimum 0,22 € par boîte à partir du 20/01/2027) — modifiable si votre prix d'achat est différent. "
+        "Hypothèse : mêmes volumes en 2027 qu'en 2026, prix du générique inchangé.")).font = NOTE_FONT
+    ws.cell(row=r5 + 1, column=1).alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells(start_row=r5 + 1, start_column=1, end_row=r5 + 1, end_column=9)
+    ws.row_dimensions[r5 + 1].height = 40
+    hr5 = r5 + 2
+    headers5 = ["Présentation Eliquis", "CIP13 Eliquis", "Prix public Eliquis hors honoraires TTC (€)",
+                "Boîtes d'Eliquis achetées (factures, année analysée)", "Boîtes vendues en 2026 (à saisir)",
+                "Prix public générique hors honoraires TTC (€)", "Prix d'achat brut HT du générique (€)",
+                "Prix d'achat moyen constaté sur vos factures (€)", "CA générique estimé 2027 (€)"]
+    for i, h in enumerate(headers5, start=1):
+        ws.cell(row=hr5, column=i, value=h).alignment = Alignment(horizontal="center", vertical="center",
+                                                                  wrap_text=True)
+    style_header_row(ws, hr5, len(headers5))
+    ws.row_dimensions[hr5].height = 58
+    a1 = hr5 + 1
+    an = a1 + max(len(presentations), 1) - 1
+    ta = an + 1
+    h_sub, h_part, h_taux = ta + 2, ta + 3, ta + 4
+    for i, p in enumerate(presentations):
+        r = a1 + i
+        ws.cell(row=r, column=1, value=p["libelle"])
+        ws.cell(row=r, column=2, value=p["cip"])
+        ws.cell(row=r, column=3, value=p["prix_eliquis"]).number_format = EUR
+        ws.cell(row=r, column=4, value=f'=SUMIFS({QTE},{CIP},"{p["cip"]}",{ANN},$K$6)').number_format = "#,##0"
+        _saisie(ws.cell(row=r, column=5), "#,##0")
+        ws.cell(row=r, column=6, value=p["prix_generique_public"]).number_format = EUR
+        ws.cell(row=r, column=7, value=p["prix_achat_generique"])
+        _saisie(ws.cell(row=r, column=7), EUR)
+        ws.cell(row=r, column=8, value=p["prix_constate"] if p["prix_constate"] else "—").number_format = EUR
+        ws.cell(row=r, column=9, value=f"=N(E{r})*N(G{r})*$B${h_sub}*$B${h_part}").number_format = EUR
+        for c in (1, 2, 3, 4, 6, 8, 9):
+            ws.cell(row=r, column=c).font = NORMAL_FONT
+            ws.cell(row=r, column=c).border = THIN_BORDER
+        ws.cell(row=r, column=8).alignment = Alignment(horizontal="right")
+    if not presentations:
+        ws.cell(row=a1, column=1, value="Aucune présentation d'Eliquis avec prix dans la BDPM.").font = NOTE_FONT
+    ws.cell(row=ta, column=1, value="TOTAL")
+    for c in (4, 5, 9):
+        L = get_column_letter(c)
+        ws.cell(row=ta, column=c, value=f"=SUM({L}{a1}:{L}{an})")
+    for c in range(1, 10):
+        cell = ws.cell(row=ta, column=c)
+        cell.font, cell.fill, cell.border = BOLD_FONT, TOTAL_FILL, THIN_BORDER
+    ws.cell(row=ta, column=4).number_format = "#,##0"
+    ws.cell(row=ta, column=5).number_format = "#,##0"
+    ws.cell(row=ta, column=9).number_format = EUR
+
+    _ligne(ws, h_sub, "Taux de substitution visé en 2027",
+           note="Part des boîtes d'apixaban délivrées en générique. 100 % = toutes : à ajuster.")
+    ws.cell(row=h_sub, column=2, value=1.0)
+    _saisie(ws.cell(row=h_sub, column=2), PCT)
+    _ligne(ws, h_part, "Part du générique achetée chez ce génériqueur",
+           note="100 % = tout l'apixaban générique acheté chez le génériqueur choisi.")
+    ws.cell(row=h_part, column=2, value=1.0)
+    _saisie(ws.cell(row=h_part, column=2), PCT)
+    _ligne(ws, h_taux, "Taux de remise sur l'apixaban",
+           note="Par défaut le taux promis ; saisir un taux réduit si l'apixaban est remonté différemment.")
+    ws.cell(row=h_taux, column=2, value="=$B$7")
+    _saisie(ws.cell(row=h_taux, column=2), PCT)
+    for c in (f"B{h_sub}", f"B{h_part}", f"B{h_taux}"):
+        dv_pct.add(c)
+
+    rr = h_taux + 2
+    resultats = [
+        ("CA générique apixaban estimé 2027 (€)", f"=I{ta}", EUR, True),
+        ("Remise promise sur l'apixaban (€)", f"=I{ta}*B{h_taux}", EUR, False),
+        ("Apixaban générique déjà dans l'assiette analysée (€)",
+         f'=SUMIFS({CA},{base},{MOL},"{MOLECULE_APIXABAN}")', EUR, False),
+        ("Assiette sur 12 mois hors apixaban (€)", f"=IFERROR(($B$12-B{rr + 2})*12/$B$9,0)", EUR, False),
+        ("Assiette 2027 projetée, apixaban compris (€)", f"=B{rr + 3}+B{rr}", EUR, True),
+        ("Hausse de l'assiette due à l'apixaban", f"=IFERROR(B{rr}/B{rr + 3},0)", PCT, False),
+        ("Remise promise sur 12 mois hors apixaban, exclusions comprises (€)",
+         f"=IFERROR((C{r_promise}-B{rr + 2}*$B$7)*12/$B$9,0)", EUR, False),
+        ("Remise promise 2027 projetée, apixaban compris (€)", f"=B{rr + 6}+B{rr + 1}", EUR, True),
+    ]
+    _titre_section(ws, rr - 1, "Projection 2027", 9)
+    for i, (lib, f, fmt, gras) in enumerate(resultats):
+        _ligne(ws, rr + i, lib, f, fmt, gras=gras)
+    ws.cell(row=rr + len(resultats), column=1, value=(
+        "Ne pas mettre APIXABAN dans la liste d'exclusions de la section 3 : utiliser le taux de remise "
+        "spécifique ci-dessus.")).font = NOTE_FONT
+
+    autosize(ws, {"A": 56, "B": 22, "C": 30, "D": 15, "E": 16, "F": 17, "G": 18, "H": 19, "I": 20})
+    ws.column_dimensions["K"].hidden = True
+    if any(not p["prix_generique_unique"] for p in presentations):
+        print("  ⚠️  Simulation remise : prix public de l'apixaban générique différent selon les labos "
+              "(prix le plus fréquent retenu)", file=sys.stderr)
+    return ws
+
+
 def build_report(pdf_paths, data_dir, out_path, biogaran_direct_pdfs=None, alliance_pdfs=None,
                  biosimilaires_ocp_pdfs=None, direct_labo_pdfs=None):
     bdpm = BDPM(data_dir)
@@ -2821,6 +3310,7 @@ def build_report(pdf_paths, data_dir, out_path, biogaran_direct_pdfs=None, allia
         build_sheet_assiette_remise(wb, all_rows, n_detail)
         build_sheet_assiette_eg(wb, all_rows, n_detail)
         build_sheet_rattrapage_teva(wb, all_rows, n_detail)
+        build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm)
         _, n_fuite = build_sheet_fuite(wb, all_rows, catalog_biogaran)
         build_sheet_resume(wb, all_rows, n_fuite)
     else:

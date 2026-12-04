@@ -57,6 +57,18 @@ NORMALISATION_TITULAIRE = {
 }
 
 
+def _prix_bdpm(texte):
+    """« 14,22 » -> 14.22 ; « 1,466,29 » -> 1466.29 ; vide -> None."""
+    t = (texte or "").strip().replace(" ", "")
+    if not t:
+        return None
+    entier, _, dec = t.rpartition(",")
+    try:
+        return float(f"{entier.replace(',', '').replace('.', '') or '0'}.{dec}") if entier else float(dec)
+    except ValueError:
+        return None
+
+
 def _normalise(titulaire: str) -> str:
     t = titulaire.strip()
     return NORMALISATION_TITULAIRE.get(t.upper(), t)
@@ -78,6 +90,8 @@ class BDPM:
         self.cip13_to_cis = {}
         self.cip13_to_taux_remb = {}
         self.cip13_remb_restreint = set()  # CIP traités comme non remboursés
+        self.cip13_to_prix = {}          # CIP13 -> prix public TTC hors honoraire (€)
+        self.cip13_to_presentation = {}  # CIP13 -> libellé de la présentation
         self.cis_to_titulaire = {}
         self.cis_to_denomination = {}
         self.cis_to_type_generique = {}  # 0=princeps, 1/2/4=générique
@@ -105,6 +119,11 @@ class BDPM:
                     continue
                 cis, cip13, taux_remb = cols[0], cols[6], cols[8]
                 self.cip13_to_cis[cip13] = cis
+                self.cip13_to_presentation[cip13] = cols[2].strip()
+                # Colonne 10 (index 9) : prix du médicament hors honoraire de
+                # dispensation, TTC (ex. « 14,22 » ; « 1,466,29 » au-delà de
+                # 1 000 € : la virgule sert aussi de séparateur de milliers).
+                self.cip13_to_prix[cip13] = _prix_bdpm(cols[9] if len(cols) > 9 else "")
                 indications = cols[12] if len(cols) > 12 else ""
                 if taux_remb.strip() and any(m in indications for m in REMBOURSEMENT_RESTREINT_MOTIFS):
                     self.cip13_remb_restreint.add(cip13)
@@ -124,6 +143,15 @@ class BDPM:
             if self.cis_to_groupe.get(cis) in groupes and self.cip13_to_taux_remb.get(cip):
                 self.cip13_remb_restreint.add(cip)
                 self.cip13_to_taux_remb[cip] = None
+
+    def prix_public(self, cip13):
+        """Prix public TTC hors honoraire de dispensation (€), ou None."""
+        return self.cip13_to_prix.get(cip13)
+
+    def presentation(self, cip13):
+        """Libellé de la présentation (ex. « plaquette(s) PVC aluminium de 60
+        comprimé(s) »), ou ""."""
+        return self.cip13_to_presentation.get(cip13, "")
 
     def denomination(self, cip13):
         """Dénomination BDPM de la spécialité (ex. « CALCIUM VITAMINE D3 EG
