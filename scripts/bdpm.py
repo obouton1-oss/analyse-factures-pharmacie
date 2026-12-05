@@ -92,6 +92,7 @@ class BDPM:
         self.cip13_remb_restreint = set()  # CIP traités comme non remboursés
         self.cip13_to_prix = {}          # CIP13 -> prix public TTC hors honoraire (€)
         self.cip13_to_presentation = {}  # CIP13 -> libellé de la présentation
+        self.cip13_commercialise = set() # CIP13 en « Déclaration de commercialisation »
         self.cis_to_titulaire = {}
         self.cis_to_denomination = {}
         self.cis_to_type_generique = {}  # 0=princeps, 1/2/4=générique
@@ -120,6 +121,8 @@ class BDPM:
                 cis, cip13, taux_remb = cols[0], cols[6], cols[8]
                 self.cip13_to_cis[cip13] = cis
                 self.cip13_to_presentation[cip13] = cols[2].strip()
+                if cols[4].strip() == "Déclaration de commercialisation":
+                    self.cip13_commercialise.add(cip13)
                 # Colonne 10 (index 9) : prix du médicament hors honoraire de
                 # dispensation, TTC (ex. « 14,22 » ; « 1,466,29 » au-delà de
                 # 1 000 € : la virgule sert aussi de séparateur de milliers).
