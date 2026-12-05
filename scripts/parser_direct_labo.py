@@ -23,11 +23,13 @@ import re
 
 import pdfplumber
 
-from parser_biogaran_direct import LIGNE_PRODUIT, to_float, _extraire_format_movianto
+from parser_biogaran_direct import (LIGNE_PRODUIT, to_float, _extraire_format_movianto,
+                                    est_format_digipa, extraire_format_digipa)
 
 # Laboratoire : (motifs reconnus dans le texte, génériqueur, nom de canal)
 LABORATOIRES = [
-    ((r"POUR COMPTE DES LABORATOIRES EG LABO", r"D[ée]nomination sociale\s*:\s*EG LABO"),
+    ((r"POUR COMPTE DES LABORATOIRES EG LABO", r"D[ée]nomination sociale\s*:\s*EG LABO",
+      r"POUR ORDRE ET POUR COMPTE\s+DE(?:S LABORATOIRES)?\s+EG LABO"),
      "EG LABO", "EG Direct"),
     ((r"D[ée]nomination sociale\s*:\s*SANDOZ\b",), "SANDOZ", "Sandoz Direct"),
     ((r"\bTeva Sant[ée]\b", r"\bTEVA SANTE SAS\b"), "TEVA", "Teva Direct"),
@@ -285,6 +287,17 @@ def extraire_facture_direct_labo(path_pdf):
         lignes = _extraire_format_teva(texte, res)
         if res["type_document"] == "avoir_ignore":
             return res
+    elif est_format_digipa(texte):
+        # Facture électronique (rendu DigiPA), comme Teva et Biogaran depuis l'automne 2026
+        f = extraire_format_digipa(texte, offre=labo, canal=canal)
+        res.update(num_facture=f["num_facture"], date_facture=f["date_facture"],
+                   total_net_ht=f["total_net_ht"])
+        res["controles"] += f["controles"]
+        if f["type_document"] == "avoir":
+            res["type_document"] = "avoir_ignore"
+            return res
+        res["type_document"] = "facture"
+        lignes = f["lignes"]
     elif labo == "SANDOZ":
         lignes = _extraire_format_sandoz(texte, res)
         if res["type_document"] == "avoir_ignore":

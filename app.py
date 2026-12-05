@@ -305,12 +305,14 @@ def detecter_canal(contenu):
     if "ALLIANCE HEALTHCARE" in t:
         return "alliance"
     if ("POUR COMPTE DES LABORATOIRES EG LABO" in t or "DENOMINATION SOCIALE : EG LABO" in t
+            or "POUR ORDRE ET POUR COMPTE DE EG LABO" in " ".join(t.split())
             or "DENOMINATION SOCIALE : SANDOZ" in t or "TEVA SANTE" in t):
         return "direct_labo"  # factures et avoirs EG LABO / SANDOZ / TEVA en direct
     if "BIOGARAN" in t and "RECAPITULATIF DES REMISES" in t:
         return "avoir_biogaran"
     if ("BIOGARAN" in t and "AU NOM ET POUR LE COMPTE DE" in t) \
-            or "DENOMINATION SOCIALE : BIOGARAN" in t:
+            or "DENOMINATION SOCIALE : BIOGARAN" in t \
+            or "POUR ORDRE ET POUR COMPTE DE BIOGARAN" in " ".join(t.split()):   # facture électronique (DigiPA), nov. 2026
         return "biogaran"
     return None
 

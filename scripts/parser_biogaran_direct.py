@@ -34,6 +34,17 @@ un bloc de plusieurs lignes :
     Prix brut <PU_BRUT>
 N° et date : "N° de facture : 4L..." / "Date de facturation : JJ/MM/AAAA".
 
+FORMAT 3 — "DigiPA" (factures électroniques, à partir de novembre 2026 :
+« Rendu lisible de la facture électronique · généré par DigiPA », toujours
+établies par Movianto pour le compte de Biogaran). Une ligne par produit,
+montants au format français, puis le CIP sur la ligne suivante :
+    <DÉSIGNATION> <QTE> <PU_BRUT> € <REMISE> % <PU_NET> € <TVA> % <MONTANT_HT> €
+    CIP <CIP13>
+N° et date : "N° de facture 4L..." / "Date d'émission JJ/MM/AAAA" ;
+total : "Total HT <montant> €". Même rendu que les factures Teva depuis
+septembre 2026 (lues par parser_direct_labo.py) ; extraire_format_digipa()
+sert aussi aux autres laboratoires directs qui passeraient à ce format.
+
 Les "Récapitulatifs des remises" Biogaran (avoirs RDP, fichiers
 content-guid-…-BIOGARAN_TECH_IN-….pdf) ne sont pas des factures : ils sont
 reconnus et renvoyés avec type_document = "avoir_rdp" et aucune ligne.
@@ -105,6 +116,8 @@ def extraire_facture_biogaran_direct(path_pdf):
     with pdfplumber.open(path_pdf) as pdf:
         text = "\n".join(p.extract_text() or "" for p in pdf.pages)
 
+    if est_format_digipa(text):
+        return extraire_format_digipa(text)
     if "RECAPITULATIF DES REMISES" in text:
         return {"num_facture": "", "date_facture": "", "total_net_ht": None,
                 "type_document": "avoir_rdp", "lignes": []}
@@ -150,6 +163,86 @@ def extraire_facture_biogaran_direct(path_pdf):
 
     return {"num_facture": num_facture, "date_facture": date_facture,
             "total_net_ht": None, "type_document": "facture", "lignes": lignes}
+
+
+# ---------------------------------------------------------------------------
+# Format 3 — DigiPA (facture électronique)
+# ---------------------------------------------------------------------------
+DIGIPA_LIGNE_RE = re.compile(
+    r"^(?P<des>.*?)\s+(?P<avant>\d[\d\u00a0\u202f ]*,\d+)\s*€\s+(?P<rem>-?[\d,]+)\s*%\s+"
+    r"(?P<net>-?[\d\u00a0\u202f ]*\d,\d+)\s*€\s+(?P<tva>[\d.,]+)\s*%\s+"
+    r"(?P<mt>-?[\d\u00a0\u202f ]*\d,\d+)\s*€$")
+DIGIPA_CIP_RE = re.compile(r"^(?:CIP|EAN)\s*:?\s*0?(\d{13})\b")
+
+
+def est_format_digipa(text):
+    return "Rendu lisible de la facture" in text or "généré par DigiPA" in text
+
+
+def _num_fr(x):
+    return float(re.sub(r"[\s\u00a0\u202f]", "", x).replace(",", "."))
+
+
+def _qte_et_brut(avant, rem, net, montant):
+    """« avant » = [fin de désignation] + quantité + PU brut accolés
+    (« 20 11,40 », « 1 270,00 » = 1 x 270,00). Renvoie (nb_jetons_designation,
+    qte, brut) tel que brut x (1 - rem) = net et qte x net = montant, ou
+    (0, None, None)."""
+    toks = re.sub(r"[\u00a0\u202f]", " ", avant).split()
+    for debut in range(0, len(toks) - 1):
+        for k in range(debut + 1, len(toks)):
+            try:
+                qte = int("".join(toks[debut:k]))
+                brut = _num_fr("".join(toks[k:]))
+            except ValueError:
+                continue
+            if (qte > 0 and abs(brut * (1 - rem / 100) - net) <= 0.011
+                    and abs(qte * net - montant) <= max(0.02, qte * 0.0051)):
+                return debut, qte, brut
+    return 0, None, None
+
+
+def extraire_format_digipa(text, offre="BIOGARAN", canal="Biogaran Direct"):
+    """Format 3 (DigiPA) — voir docstring du module. Un document dont le
+    total HT est négatif ou titré « AVOIR » est renvoyé comme avoir, sans
+    ligne (avoirs ignorés pour l'instant)."""
+    num = re.search(r"N° de facture\s+(\S+)", text)
+    date = re.search(r"Date d.émission\s+(\d{2}/\d{2}/\d{4})", text)
+    total = re.search(r"Total HT\s+(-?[\d\u00a0\u202f ]*\d,\d+)\s*€", text)
+    res = {"num_facture": num.group(1) if num else "", "date_facture": date.group(1) if date else "",
+           "total_net_ht": _num_fr(total.group(1)) if total else None, "type_document": "facture",
+           "lignes": [], "controles": []}
+    if re.search(r"^\s*(FACTURE D.)?AVOIR\b", text, re.M | re.I) or (res["total_net_ht"] or 0) < 0:
+        res["type_document"] = "avoir"
+        return res
+    lignes_txt = [l.strip() for l in text.split("\n")]
+    for i, l in enumerate(lignes_txt):
+        m = DIGIPA_LIGNE_RE.match(l)
+        if not m:
+            continue
+        rem, net, mt = _num_fr(m.group("rem")), _num_fr(m.group("net")), _num_fr(m.group("mt"))
+        nb_des, qte, brut = _qte_et_brut(m.group("avant"), rem, net, mt)
+        if qte is None:
+            res["controles"].append(f"ligne non décodée : {l}")
+            continue
+        libelle = " ".join([m.group("des")] + m.group("avant").split()[:nb_des]).strip()
+        cip = ""
+        for j in range(i + 1, min(i + 4, len(lignes_txt))):
+            mc = DIGIPA_CIP_RE.match(lignes_txt[j])
+            if mc:
+                cip = mc.group(1)
+                break
+        if not cip:
+            res["controles"].append(f"CIP introuvable : {l}")
+            continue
+        ca_ppht = round(qte * brut, 2)
+        res["lignes"].append({
+            "cip13": cip, "libelle": libelle, "offre": offre, "tva": _num_fr(m.group("tva")),
+            "qte_cdee": qte, "qte_fact": qte, "ppht_unit": brut, "prix_net_unitaire": net,
+            "ca_ppht": ca_ppht, "ca_pght": mt, "taux_remise": rem, "remise_ht": round(ca_ppht - mt, 2),
+            "canal": canal, "num_facture": res["num_facture"], "date_facture": res["date_facture"],
+        })
+    return res
 
 
 def _extraire_format_movianto(text):

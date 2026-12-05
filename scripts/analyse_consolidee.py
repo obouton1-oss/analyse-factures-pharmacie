@@ -424,13 +424,15 @@ def enrich_rows_biogaran_direct(pdf_paths, bdpm):
     all_rows = []
     for pdf_path in pdf_paths:
         facture = extraire_facture_biogaran_direct(pdf_path)
-        if facture.get("type_document") == "avoir_rdp":
-            # Récapitulatif des remises Biogaran (avoir RDP) : pas une facture
-            # d'achat, aucune ligne produit à intégrer — ignoré sans alerte.
-            print(f"ℹ️  Avoir RDP ignoré : {os.path.basename(pdf_path)}", file=sys.stderr)
+        if facture.get("type_document") in ("avoir_rdp", "avoir"):
+            # Récapitulatif des remises Biogaran (avoir RDP) ou avoir au format
+            # facture électronique : pas une facture d'achat — ignoré.
+            print(f"ℹ️  Avoir Biogaran ignoré : {os.path.basename(pdf_path)}", file=sys.stderr)
             continue
         if not facture["lignes"]:
             print(f"⚠️  Aucune ligne produit trouvée dans {pdf_path}", file=sys.stderr)
+        for c in facture.get("controles", []):
+            print(f"⚠️  {os.path.basename(pdf_path)} : {c}", file=sys.stderr)
         _controler_total(facture, pdf_path)
         periode = periode_depuis_date_facture(facture["date_facture"])
         for r in facture["lignes"]:
