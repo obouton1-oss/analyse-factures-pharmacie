@@ -388,9 +388,71 @@ def _enrichir_ligne(r, periode, canal, bdpm, brand, is_gen):
     }
 
 
+# Offres OCP inconnues : rattachement automatique d'après les produits
+# commandés (demande pharmacien du 08/12/2026 : ne plus compléter
+# OFFRE_TO_GENERIQUEUR à la main). Pour chaque produit de l'offre, le
+# génériqueur est cherché dans la dénomination BDPM (« AMLODIPINE ZENTIVA »),
+# sinon dans le titulaire de l'AMM (« ZENTIVA FRANCE », « EXELTIS SANTE »).
+#   - un génériqueur sur au moins la moitié des produits -> offre de ce
+#     génériqueur (« (biosimilaire) » si ce sont des biosimilaires) ;
+#   - sinon, au moins la moitié de génériques ou d'hybrides -> « Générique
+#     (labo non identifié) » ;
+#   - sinon hors génériqueur (dispositifs, parapharmacie, princeps...).
+# Validé le 08/12/2026 sur les 46 offres OCP de janvier à juin 2026 déjà
+# classées à la main. Chaque rattachement est signalé dans le journal de
+# l'analyse ; OFFRE_TO_GENERIQUEUR reste prioritaire.
+SEUIL_OFFRE = 0.5
+ALIAS_GENERIQUEURS = {     # mots de la dénomination ou du titulaire -> génériqueur
+    "BGR": "BIOGARAN", "EG": "EG LABO", "EUROGENERICS": "EG LABO", "MYLAN": "VIATRIS", "UPJOHN": "VIATRIS",
+    "SUN": "SUN PHARMA", "ACCORD": "ACCORD HEALTHCARE", "FRESENIUS": "FRESENIUS", "ACTAVIS": "TEVA",
+    "RATIOPHARM": "TEVA",
+}
+_MARQUES_BIOSIM_CACHE = {}
+
+
+def _generiqueur_dans(texte, mots):
+    t = _sans_accents_maj(texte or "")
+    trouve = {mots[m] for m in mots if re.search(r"(?<![A-Z0-9])" + re.escape(m) + r"(?![A-Z0-9])", t)}
+    return trouve.pop() if len(trouve) == 1 else None
+
+
+def classer_offre_inconnue(offre, lignes, bdpm):
+    """(marque, est_génériqueur, explication) d'une offre absente de
+    OFFRE_TO_GENERIQUEUR, d'après les CIP13 commandés sous cette offre."""
+    noms = {b.split(" (")[0] for b, g in OFFRE_TO_GENERIQUEUR.values()
+            if g is True and not b.startswith(("__", "Générique"))}
+    mots = {n: n for n in noms} | ALIAS_GENERIQUEURS
+    if bdpm.data_dir not in _MARQUES_BIOSIM_CACHE:
+        _MARQUES_BIOSIM_CACHE[bdpm.data_dir] = marques_biosim(bdpm.data_dir, bdpm)
+    biosim = _MARQUES_BIOSIM_CACHE[bdpm.data_dir]
+    n = len(lignes)
+    n_gen = n_bio = 0
+    votes = defaultdict(int)
+    for l in lignes:
+        cis = bdpm.cip13_to_cis.get(l["cip13"])
+        if bdpm.cis_to_type_generique.get(cis) in ("1", "2", "4") or bdpm.hybride(l["cip13"])["role"] == "H":
+            n_gen += 1
+        denomination = bdpm.denomination(l["cip13"]) or l.get("libelle") or ""
+        if biosim.get(_marque(_sans_accents_maj(denomination)), ("", ""))[1] == "Biosimilaire":
+            n_bio += 1
+        g = _generiqueur_dans(denomination, mots) or _generiqueur_dans(bdpm.fabricant(l["cip13"]), mots)
+        if g:
+            votes[g] += 1
+    if votes and max(votes.values()) >= n * SEUIL_OFFRE:
+        marque = max(votes, key=votes.get)
+        if n_bio >= n * SEUIL_OFFRE:
+            return f"{marque} (biosimilaire)", True, f"biosimilaires {marque} sur {votes[marque]}/{n} produits"
+        return marque, True, f"marque ou titulaire {marque} sur {votes[marque]}/{n} produits"
+    part = n_gen / n if n else 0
+    if part >= SEUIL_OFFRE:
+        return ("Générique (labo non identifié)", True,
+                f"génériques à {part:.0%}, aucun génériqueur majoritaire")
+    return f"{offre} (classée automatiquement)", False, f"génériques à {part:.0%}, aucun génériqueur : hors génériqueur"
+
+
 def enrich_rows_ocp(pdf_paths, bdpm):
     """Canal OCP : un PDF = un récap mensuel BO-OFFREM (multi-offres)."""
-    all_rows = []
+    lus = []
     for pdf_path in pdf_paths:
         periode = detect_periode(pdf_path)
         rows, anomalies, _ = parse_bo_offrem(pdf_path)
@@ -398,10 +460,21 @@ def enrich_rows_ocp(pdf_paths, bdpm):
             print(f"⚠️  {len(anomalies)} anomalie(s) sur {pdf_path} :", file=sys.stderr)
             for a in anomalies[:10]:
                 print("   ", a, file=sys.stderr)
-        for r in rows:
-            brand, is_gen = classify_offre(r["offre"])
-            all_rows.append(_enrichir_ligne(r, periode, "OCP", bdpm, brand, is_gen))
-    return all_rows
+        lus.extend((r, periode) for r in rows)
+    classement = {}
+    inconnues = defaultdict(list)
+    for r, _ in lus:
+        if r["offre"] not in classement:
+            classement[r["offre"]] = classify_offre(r["offre"])
+        if classement[r["offre"]][0] == "À CLASSIFIER":
+            inconnues[r["offre"]].append(r)
+    for offre, lignes in sorted(inconnues.items()):
+        marque, is_gen, pourquoi = classer_offre_inconnue(offre, lignes, bdpm)
+        classement[offre] = (marque, is_gen)
+        print(f"  ℹ️  Offre OCP inconnue « {offre} » rattachée automatiquement à {marque} "
+              f"({len(lignes)} ligne(s) ; {pourquoi}). Pour la fixer, l'ajouter à OFFRE_TO_GENERIQUEUR.",
+              file=sys.stderr)
+    return [_enrichir_ligne(r, periode, "OCP", bdpm, *classement[r["offre"]]) for r, periode in lus]
 
 
 def _controler_total(facture, pdf_path):
@@ -1938,9 +2011,10 @@ def build_sheet_methodologie(wb):
         "environ 7 % sous le PPHT d'une même boîte achetée chez OCP). Achats Alliance : PPHT et "
         "remise des factures Alliance.",
         "- Achats hors OCP (Alliance, factures directes) : repris des factures, produit reconnu "
-        "par son CIP ou sa marque dans le relevé OCP, sinon par la liste MARQUES_BIOSIM de l'outil "
-        "(à compléter avec SUBSTITUTION_BIOSIM). Les lignes OCP ne viennent que du relevé (pas "
-        "de double compte).",
+        "par son CIP ou sa marque dans le relevé OCP, sinon par la liste des marques de l'outil "
+        "(MARQUES_BIOSIM), complétée automatiquement par la liste ANSM des médicaments biosimilaires "
+        "(téléchargée chaque nuit) pour les groupes substituables ; laboratoire = titulaire de l'AMM "
+        "dans ce dernier cas. Les lignes OCP ne viennent que du relevé (pas de double compte).",
         "- Taux de substitution, part de marché et fuite : comptés UNIQUEMENT sur les périodes "
         "où la substitution par le pharmacien était autorisée. Une période (mois si relevés "
         "mensuels, trimestre sinon) compte si elle commence à la date d'effet ou après (lendemain "
@@ -2032,9 +2106,12 @@ def build_sheet_methodologie(wb):
         "CLASSIFICATION DES OFFRES",
         "- Le mapping offre -> génériqueur est construit à partir de la table "
         "'Total Remise en % par fournisseur et par offre' imprimée en fin de "
-        "BO-OFFREM. Si une offre inédite apparaît dans un futur BO-OFFREM sans être "
-        "dans ce mapping, elle ressort comme 'À CLASSIFIER' dans le détail — il suffit "
-        "d'ajouter une ligne dans OFFRE_TO_GENERIQUEUR (scripts/analyse_consolidee.py).",
+        "BO-OFFREM (OFFRE_TO_GENERIQUEUR, scripts/analyse_consolidee.py).",
+        "- Offre inédite : rattachée automatiquement d'après ses produits. Génériqueur trouvé dans la "
+        "dénomination BDPM ou le titulaire de l'AMM d'au moins la moitié des produits -> offre de ce "
+        "génériqueur (biosimilaire si ce sont des biosimilaires) ; sinon, au moins la moitié de génériques "
+        "ou d'hybrides -> 'Générique (labo non identifié)' ; sinon hors génériqueur. Chaque rattachement "
+        "est signalé dans le journal de l'analyse ; une ligne ajoutée dans OFFRE_TO_GENERIQUEUR le remplace.",
     ]
     row = 3
     for p in paragraphs:
@@ -2348,7 +2425,97 @@ MARQUES_BIOSIM = {
 }
 
 
-def biosimilaires_des_factures_directes(releves, all_rows, libelle_periode=None):
+# Liste ANSM des médicaments biosimilaires (data/ansm_biosimilaires.html,
+# téléchargée chaque nuit par le workflow GitHub) : reconnaît automatiquement
+# une nouvelle marque de biosimilaire ou de bioréférent d'un groupe
+# substituable (SUBSTITUTION_BIOSIM), sans la saisir dans MARQUES_BIOSIM.
+# Laboratoire = titulaire de l'AMM d'après la BDPM. MARQUES_BIOSIM reste
+# prioritaire (laboratoires vérifiés).
+FICHIER_BIOSIM_ANSM = "ansm_biosimilaires.html"
+CORRECTIONS_SUBSTANCE_ANSM = {"EPOETEINE": "EPOETINE"}   # coquille de la page ANSM
+
+
+def lire_liste_biosim_ansm(chemin):
+    """[(substance, statut, nom de spécialité)] lus sur la page ANSM ;
+    statut = « Bioréférent » ou « Biosimilaire ». Liste vide si le fichier
+    est absent ou illisible."""
+    from html.parser import HTMLParser
+
+    class _Lecteur(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.res, self.substance, self.statut = [], None, None
+            self.titre = self.lien = False
+            self.texte = ""
+
+        def handle_starttag(self, tag, attrs):
+            classe = dict(attrs).get("class") or ""
+            if tag == "a" and "accordion-heading" in classe:
+                self.titre, self.texte, self.statut = True, "", None
+            elif tag == "a" and self.substance and self.statut:
+                self.lien, self.texte = True, ""
+
+        def handle_data(self, data):
+            if self.titre or self.lien:
+                self.texte += data
+                return
+            t = _sans_accents_maj(data)
+            if "MEDICAMENT DE REFERENCE" in t:
+                self.statut = "Bioréférent"
+            elif "MEDICAMENT BIOSIMILAIRE" in t:
+                self.statut = "Biosimilaire"
+
+        def handle_endtag(self, tag):
+            if tag != "a":
+                return
+            if self.titre:
+                self.substance = " ".join(self.texte.replace("\xa0", " ").split())
+                self.titre = False
+            elif self.lien:
+                nom = " ".join(self.texte.split())
+                if nom:
+                    self.res.append((self.substance, self.statut, nom))
+                self.lien = False
+
+    try:
+        lecteur = _Lecteur()
+        lecteur.feed(Path(chemin).read_text(encoding="utf-8", errors="replace"))
+        return lecteur.res
+    except OSError:
+        return []
+
+
+def marques_biosim(data_dir, bdpm):
+    """MARQUES_BIOSIM complété par la liste ANSM (groupes substituables
+    seulement) : {marque: (molécule, statut, laboratoire)}."""
+    marques = dict(MARQUES_BIOSIM)
+    connues = sorted({v[0] for v in MARQUES_BIOSIM.values()})
+    titulaires_par_marque = defaultdict(lambda: defaultdict(int))
+    for cis, denom in bdpm.cis_to_denomination.items():
+        tit = bdpm.cis_to_titulaire.get(cis)
+        if tit:
+            titulaires_par_marque[_marque(_sans_accents_maj(denom))][tit] += 1
+    for substance, statut, nom in lire_liste_biosim_ansm(Path(data_dir) / FICHIER_BIOSIM_ANSM):
+        sub = _sans_accents_maj(substance)
+        sub = CORRECTIONS_SUBSTANCE_ANSM.get(sub.split()[0], sub.split()[0]) + sub[len(sub.split()[0]):]
+        if substitution_biosim(sub)[0] is None:
+            continue
+        marque = _marque(_sans_accents_maj(nom))
+        # Une spécialité nommée d'après sa substance (« Filgrastim Hexal ») n'a
+        # pas de marque exploitable : le 1er mot désignerait tout le groupe.
+        if len(marque) < 3 or marque in marques or marque[:5] == sub.split()[0][:5]:
+            continue
+        # Nom de molécule déjà employé par l'outil pour ce groupe (« ENOXAPARINE SODIQUE »)
+        mol = next((m for m in connues if m.split()[0][:5] == sub.split()[0][:5]), sub)
+        tits = titulaires_par_marque.get(marque)
+        labo = max(tits, key=tits.get) if tits else ""
+        if _sans_accents_maj(labo).startswith(LABO_PARTENAIRE_BIOSIM):
+            labo = LABO_PARTENAIRE_BIOSIM
+        marques[marque] = (mol, statut, labo)
+    return marques
+
+
+def biosimilaires_des_factures_directes(releves, all_rows, libelle_periode=None, marques=None):
     """Achats de biosimilaires / bioréférents HORS relevé OCP : factures
     Alliance et factures directes des laboratoires (hors Biogaran). Le relevé
     OCP ne couvre que les achats OCP ; les lignes OCP ne sont donc jamais
@@ -2356,7 +2523,9 @@ def biosimilaires_des_factures_directes(releves, all_rows, libelle_periode=None)
     1) même CIP qu'un produit du relevé OCP ; 2) même marque (1er mot) qu'un
     produit du relevé ; 3) marque de MARQUES_BIOSIM. Seuls les CIP de
     médicaments (34009...) sont retenus (un stylo réutilisable vendu seul,
-    ex. « MOVYMIA PEN », n'est pas un médicament)."""
+    ex. « MOVYMIA PEN », n'est pas un médicament). `marques` : table des
+    marques (par défaut MARQUES_BIOSIM, cf. marques_biosim())."""
+    marques = MARQUES_BIOSIM if marques is None else marques
     par_cip, par_marque = {}, {}
     for r in releves:
         for l in r["lignes"]:
@@ -2373,8 +2542,8 @@ def biosimilaires_des_factures_directes(releves, all_rows, libelle_periode=None)
         l = par_cip.get(cip) or par_marque.get(_marque(r["libelle"]))
         if l:
             mol, statut, labo = l["molecule"], l["statut"], l["laboratoire"]
-        elif _marque(r["libelle"]) in MARQUES_BIOSIM:
-            mol, statut, labo = MARQUES_BIOSIM[_marque(r["libelle"])]
+        elif _marque(r["libelle"]) in marques:
+            mol, statut, labo = marques[_marque(r["libelle"])]
             labo = labo or f"non précisé ({_marque(r['libelle'])})"
         else:
             continue
@@ -3515,7 +3684,8 @@ def build_report(pdf_paths, data_dir, out_path, biogaran_direct_pdfs=None, allia
     imputer_remises_biosimilaires(releves_biosim, all_rows)
     info_biosim = build_sheet_biosimilaires_ocp(
         wb, releves_biosim,
-        biosimilaires_des_factures_directes(releves_biosim, all_rows, libelle_periode_biosim))
+        biosimilaires_des_factures_directes(releves_biosim, all_rows, libelle_periode_biosim,
+                                            marques_biosim(data_dir, bdpm)))
     build_sheet_fuite_sandoz(wb, info_biosim)
     build_sheet_methodologie(wb)
 

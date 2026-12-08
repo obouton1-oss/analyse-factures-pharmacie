@@ -87,6 +87,7 @@ REMBOURSEMENT_RESTREINT_MOTIFS = ("assurés sociaux de Guyane",)
 class BDPM:
     def __init__(self, data_dir):
         data_dir = Path(data_dir)
+        self.data_dir = data_dir
         self.cip13_to_cis = {}
         self.cip13_to_taux_remb = {}
         self.cip13_remb_restreint = set()  # CIP traités comme non remboursés
