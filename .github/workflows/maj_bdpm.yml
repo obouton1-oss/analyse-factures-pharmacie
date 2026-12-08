@@ -87,11 +87,44 @@ jobs:
             fi
             mv "data/${f}.new" "data/${f}"
           done
+      - name: Télécharger la liste ANSM des médicaments biosimilaires
+        # Liste de référence des groupes biologiques similaires (par substance :
+        # médicament de référence / biosimilaires). Sert à reconnaître une
+        # nouvelle marque de biosimilaire sans la saisir dans l'outil.
+        # Étape non bloquante : en cas d'échec, l'ancienne version est gardée.
+        continue-on-error: true
+        run: |
+          set -e
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+          curl -sSL --fail -A "$UA" -o data/ansm_biosimilaires.html.new \
+            "https://ansm.sante.fr/documents/reference/medicaments-biosimilaires"
+          TAILLE=$(stat -c%s data/ansm_biosimilaires.html.new)
+          echo "Taille reçue : ${TAILLE} octets"
+          if [ "$TAILLE" -lt 20000 ] || ! grep -q "Adalimumab" data/ansm_biosimilaires.html.new; then
+            echo "::warning::Page ANSM biosimilaires invalide (${TAILLE} octets) — version précédente conservée."
+            rm -f data/ansm_biosimilaires.html.new
+            exit 1
+          fi
+          # On ne garde que le contenu utile (la page change à chaque visite :
+          # jetons de sécurité, horodatages) pour ne committer qu'en cas de vraie mise à jour.
+          python3 - <<'PY'
+          import re
+          html = open("data/ansm_biosimilaires.html.new", encoding="utf-8", errors="replace").read()
+          repere = html.find("dicament de r")   # « Médicament de référence », quel que soit l'encodage de l'accent
+          debut = html.rfind("<", 0, max(0, repere - 3000)) if repere > 0 else 0
+          fin = html.find("<footer", debut)
+          contenu = html[debut:fin if fin > 0 else len(html)]
+          contenu = re.sub(r'(?s)<script.*?</script>', '', contenu)
+          contenu = re.sub(r'\s+(data-[\w-]+|nonce|id)="[^"]*"', '', contenu)
+          open("data/ansm_biosimilaires.html", "w", encoding="utf-8").write(contenu)
+          PY
+          rm -f data/ansm_biosimilaires.html.new
       - name: Commit si les fichiers ont changé
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/CIS_bdpm.txt data/CIS_CIP_bdpm.txt data/CIS_GENER_bdpm.txt data/fic02grp.txt data/fic03spe.txt
+          [ -f data/ansm_biosimilaires.html ] && git add data/ansm_biosimilaires.html
           if git diff --cached --quiet; then
             echo "Aucun changement dans les fichiers BDPM aujourd'hui."
           else
