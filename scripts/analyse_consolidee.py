@@ -369,6 +369,7 @@ def _enrichir_ligne(r, periode, canal, bdpm, brand, is_gen):
         "repertoire_force": repertoire_force,
         "remboursement": remboursement,
         "hybride_role": hyb.get("role") or "",
+        "groupe_hybride": hyb.get("groupe_hybride") or "",
         "groupe_id": groupe_id,
         "groupe_libelle": groupe_libelle,
         "molecule": molecule,
@@ -687,8 +688,11 @@ def build_sheet_detail(wb, all_rows):
         "Molécule (DCI)", "Année",
         # Colonne AA : dosage (exclusion d'un seul dosage d'une molécule).
         "Dosage",
-        # Colonne AB : code du groupe générique (onglet Optimisation catalogue).
-        "Code groupe générique",
+        # Colonne AB : groupe hybride ANSM (onglet Hybrides).
+        "Groupe hybride (libellé ANSM)",
+        # Colonne AC : ligne couverte par la liste d'exclusion de l'onglet
+        # Simulation remise (formule écrite par build_sheet_simulation_remise).
+        "Liste d'exclusion (Simulation remise)",
     ]
     ws.append(headers)
     style_header_row(ws, 1, len(headers))
@@ -710,7 +714,8 @@ def build_sheet_detail(wb, all_rows):
             r.get("molecule", ""),
             annee_de(r.get("periode")),
             r.get("dosage", ""),
-            r.get("groupe_code"),
+            r.get("groupe_hybride", ""),
+            None,
         ])
 
     n = len(all_rows) + 1
@@ -728,7 +733,7 @@ def build_sheet_detail(wb, all_rows):
 
     widths = {"A": 10, "B": 15, "C": 32, "D": 20, "E": 30, "F": 22, "G": 24,
               "H": 16, "I": 9, "J": 9, "K": 12, "L": 12, "M": 10, "N": 12,
-              "O": 35, "P": 26, "Q": 12, "R": 16, "S": 17, "T": 34, "U": 16, "V": 32, "W": 16, "X": 11, "Y": 26, "Z": 8, "AA": 14, "AB": 10}
+              "O": 35, "P": 26, "Q": 12, "R": 16, "S": 17, "T": 34, "U": 16, "V": 32, "W": 16, "X": 11, "Y": 26, "Z": 8, "AA": 14, "AB": 40, "AC": 16}
     autosize(ws, widths)
     ws.freeze_panes = "A2"
     return ws, n
@@ -2000,31 +2005,29 @@ def build_sheet_methodologie(wb):
         "- Les sous-totaux par laboratoire de l'onglet 'Fuite Biogaran' (CA brut / CA "
         "remisé) permettent de voir en un coup d'œil chez qui la fuite se concentre.",
         "",
-        "SIMULATION DE REMISE (onglet 'Simulation remise')",
+        "SIMULATION DE REMISE ET LISTE D'EXCLUSION (onglet 'Simulation remise')",
         "- Pour un génériqueur au choix : assiette (génériques du répertoire, remboursables, tous canaux, "
         "hors références déjà exclues des assiettes Biogaran et EG), remise promise au taux saisi, comparaison "
         "avec un montant annoncé par le laboratoire.",
-        "- Exclusions : une molécule, tous dosages ou un seul dosage (d'après le groupe générique BDPM, "
-        "colonnes Y et AA de 'Détail lignes'), ou un CIP13, chacune avec son propre taux de remontée "
-        "(vide = 0 %). Impact = − CA concerné × (remise promise − taux de remontée), aussi exprimé en % de "
-        "la remise promise sans exclusion.",
-        "- Nouvelles entrées au répertoire : jusqu'à 3 molécules au choix (apixaban par défaut) ; boîtes du "
-        "princeps vendues en 2026 à saisir (non extraites des factures : les documents OCP ne contiennent que "
-        "les génériques), substitution 100 % par défaut ; présentations et prix tirés de la BDPM, prix d'achat "
-        "brut HT du générique recalculé (prix fabricant + marge grossiste) et modifiable. La projection 2027 "
-        "ramène l'assiette analysée sur 12 mois et y ajoute le CA générique estimé.",
+        f"- Liste d'exclusion : jusqu'à {NB_LIGNES_EXCLUSION} références, saisies ou collées d'un bloc : une "
+        "molécule (tous dosages ou un seul dosage, d'après le groupe générique BDPM, colonnes Y et AA de "
+        "'Détail lignes') ou un CIP13. Pour chaque référence : CA brut, remise facturée et taux facturé, taux "
+        "convenu (remise totale sur ces lignes, facture comprise : 0 %, 2,5 %, taux de remontée réduit ; vide = "
+        "remise facturée seule), remise attendue, complément à percevoir et impact par rapport à la remise "
+        "promise.",
+        "- Le CA brut de la liste est aussi donné mois par mois, et chaque ligne de facture couverte par la "
+        "liste est marquée « Oui » dans la colonne AC de 'Détail lignes' (filtrable).",
         "",
-        "OPTIMISATION DE CATALOGUE (onglets 'Optimisation catalogue' et 'Optimisation détail')",
-        "- Base : génériques du répertoire, remboursables, achetés sur l'année choisie, tous génériqueurs et "
-        "canaux, regroupés par groupe générique (colonne AB de 'Détail lignes').",
-        "- Catalogue d'un labo : groupes où il commercialise une présentation générique selon la BDPM (marque "
-        "dans la dénomination, sinon titulaire de l'AMM), complétés par les achats constatés. Le titulaire "
-        "n'étant pas toujours la marque commerciale, la disponibilité est à confirmer avec le labo.",
-        "- Chaque groupe va au labo qui offre le meilleur taux effectif (remise promise, ou taux réduit "
-        "d'exclusion) ; à égalité, priorité labo 1 > 2 > 3. Groupes absents des 3 catalogues : remise "
-        "facturée actuelle conservée. Prix d'achat supposé identique d'un labo à l'autre.",
-        "- Référence : remise facturée + remontées théoriques (RDP Biogaran au plafond de 40 %, rattrapage "
-        "Teva), pas les avoirs réellement reçus. La part minimale du labo 1 (85 % par défaut) est un indicateur.",
+        "HYBRIDES (onglet 'Hybrides')",
+        "- Hybrides = spécialités du registre ANSM des groupes hybrides avec le rôle H ; la référence (rôle R) "
+        "est le princeps du groupe. Le groupe est rappelé ligne à ligne en colonne AB de 'Détail lignes'.",
+        "- Pour chaque groupe hybride acheté : CA du génériqueur choisi et des autres labos, remise facturée, "
+        "CA de la référence. Chaque groupe peut être retenu ou non dans la liste remontée par le génériqueur, "
+        "au taux général ou à un taux propre (taux total, facture comprise) : remise attendue, complément à "
+        "percevoir et remise si tous les hybrides du groupe étaient achetés chez ce génériqueur (sous réserve "
+        "qu'il commercialise le produit).",
+        "- Tableau par laboratoire : CA hybrides de chaque génériqueur ; les fournisseurs hors génériqueurs "
+        "sont regroupés sur une ligne.",
         "",
         "CLASSIFICATION DES OFFRES",
         "- Le mapping offre -> génériqueur est construit à partir de la table "
@@ -2840,14 +2843,14 @@ def build_sheet_fuite_sandoz(wb, info):
 
 
 # ---------------------------------------------------------------------------
-# Onglet « Simulation remise » (demande pharmacien du 04/12/2026)
+# Onglet « Simulation remise » (demandes pharmacien du 04/12 et du 08/12/2026)
 # ---------------------------------------------------------------------------
-# Simulation, pour un génériqueur au choix, de :
+# Pour un génériqueur au choix :
 #   - la remise promise sur l'assiette (taux et/ou montant annoncé) ;
-#   - l'impact de l'exclusion d'une liste de molécules ou de CIP13, chaque
-#     exclusion pouvant être remontée à un taux réduit (0 % par défaut) ;
-#   - la projection 2027 de l'apixaban (générique d'Eliquis, commercialisé
-#     depuis le 20/11/2026) à partir des boîtes vendues en 2026.
+#   - une liste d'exclusions de l'assiette (jusqu'à NB_LIGNES_EXCLUSION
+#     molécules ou CIP13), chaque référence avec son taux convenu (0 %, 2,5 %
+#     sur facture, ou taux de remontée réduit), et le CA brut de cette liste
+#     ligne par ligne et mois par mois.
 # Tout est en formules sur 'Détail lignes' : changer un paramètre dans Excel
 # recalcule l'onglet, sans relancer l'analyse.
 
@@ -2898,128 +2901,12 @@ def annee_de(periode):
         return None
 
 
-# Prix d'achat d'un générique à partir de son prix public (BDPM).
-# Prix public HT = PFHT + marge grossiste + marge officinale (marge dégressive
-# lissée, calculée sur le PFHT) ; TVA 2,1 %. Vérifié au centime sur une ligne
-# Alliance d'Eliquis 5 mg B/60 (prix public 58,95 € -> prix facturé 54,53 € HT).
-TVA_REMBOURSABLE = 0.021
-TRANCHES_MDL = ((1.91, 0.10), (22.90, 0.07), (150.00, 0.055), (1930.00, 0.05))
-MARGE_GROSSISTE_TAUX, MARGE_GROSSISTE_PLAFOND, MARGE_GROSSISTE_SEUIL = 0.0693, 32.50, 468.97
-MARGE_GROSSISTE_MINI_2026 = 0.30
-MARGE_GROSSISTE_MINI_2027 = 0.22   # arrêté du 3 août 2026, à partir du 20/01/2027
-
-
-def marge_officine(pfht):
-    marge, bas = 0.0, 0.0
-    for haut, taux in TRANCHES_MDL:
-        if pfht > bas:
-            marge += (min(pfht, haut) - bas) * taux
-        bas = haut
-    return marge
-
-
-def marge_grossiste(pfht, minimum=MARGE_GROSSISTE_MINI_2026):
-    if pfht > MARGE_GROSSISTE_SEUIL:
-        return MARGE_GROSSISTE_PLAFOND
-    return min(max(pfht * MARGE_GROSSISTE_TAUX, minimum), MARGE_GROSSISTE_PLAFOND)
-
-
-def pfht_depuis_prix_public(prix_ttc_hors_honoraire):
-    """Prix fabricant HT correspondant à un prix public TTC hors honoraire
-    (barème grossiste en vigueur avant le 20/01/2027)."""
-    cible = prix_ttc_hors_honoraire / (1 + TVA_REMBOURSABLE)
-    bas, haut = 0.0, cible
-    for _ in range(80):
-        milieu = (bas + haut) / 2
-        if milieu + marge_grossiste(milieu) + marge_officine(milieu) < cible:
-            bas = milieu
-        else:
-            haut = milieu
-    return (bas + haut) / 2
-
-
-def _nb_unites(presentation):
-    """Nombre d'unités d'une présentation BDPM : « plaquette(s) ... de 60
-    comprimé(s) » -> 60 ; « 60 plaquette(s) ... de 1 comprimé(s) » -> 60 ;
-    « 28 sachet(s) » -> 28. None si non reconnu."""
-    p = presentation or ""
-    m = re.search(r"(\d+)\s*(?:comprim|g[ée]lule|capsule|sachet|ampoule|stylo|seringue|lyophilisat|"
-                  r"suppositoire|ovule|dispositif|patch)", p, re.I)
-    if not m:
-        return None
-    m_mult = re.match(r"\s*(\d+)\s+(?:plaquette|flacon|[ée]tui|bo[iî]te|tube|pilulier)", p, re.I)
-    return int(m.group(1)) * (int(m_mult.group(1)) if m_mult and m_mult.start(1) != m.start(1) else 1)
-
-
-MOLECULE_APIXABAN = "APIXABAN"
-NB_NOUVELLES_MOLECULES = 3
-NB_PRESENTATIONS = 8
-
-
-def princeps_presentations(bdpm):
-    """Présentations commercialisées de princeps ayant un prix public et un
-    générique commercialisé de même conditionnement, avec le prix public du
-    générique (le plus fréquent) et le prix d'achat brut HT estimé (PFHT déduit
-    du prix public + marge grossiste 2027). Trié par molécule, dosage,
-    conditionnement décroissant."""
-    cips_du_cis = defaultdict(list)
-    for cip, cis in bdpm.cip13_to_cis.items():
-        if cip in bdpm.cip13_commercialise and bdpm.prix_public(cip) is not None:
-            cips_du_cis[cis].append(cip)
-    lignes = []
-    for gid, cis_set in bdpm.groupe_to_cis.items():
-        libelle = bdpm.groupe_libelle.get(gid, "")
-        gen = defaultdict(list)
-        for cis in cis_set:
-            if bdpm.cis_to_type_generique.get(cis) != "0":
-                for cip in cips_du_cis.get(cis, []):
-                    gen[_nb_unites(bdpm.presentation(cip))].append(bdpm.prix_public(cip))
-        gen.pop(None, None)
-        if not gen:
-            continue
-        for cis in cis_set:
-            if bdpm.cis_to_type_generique.get(cis) != "0":
-                continue
-            for cip in cips_du_cis.get(cis, []):
-                u = _nb_unites(bdpm.presentation(cip))
-                prix_gen = gen.get(u)
-                if not prix_gen:
-                    continue
-                prix_g = max(set(prix_gen), key=prix_gen.count)
-                pfht = pfht_depuis_prix_public(prix_g)
-                lignes.append({
-                    "molecule": molecule_depuis_groupe(libelle),
-                    "dosage": dosage_depuis_groupe(libelle),
-                    "unites": u,
-                    "cip": cip,
-                    "libelle": f"{bdpm.cis_to_denomination.get(cis, '')} — boîte de {u}",
-                    "prix_princeps": bdpm.prix_public(cip),
-                    "prix_generique_public": prix_g,
-                    "prix_achat_generique": round(pfht + marge_grossiste(pfht, MARGE_GROSSISTE_MINI_2027), 2),
-                })
-    lignes.sort(key=lambda l: (l["molecule"], _cle_tri_dosage(l["dosage"]), -l["unites"], l["cip"]))
-    # Une ligne par présentation affichée (même dénomination, même conditionnement, même prix) :
-    # la BDPM liste parfois plusieurs CIP pour un même produit (conditionnements primaires différents).
-    vues, uniques = set(), []
-    for l in lignes:
-        cle = (l["libelle"], l["prix_princeps"])
-        if l["molecule"] and cle not in vues:
-            vues.add(cle)
-            uniques.append(l)
-    libelles = defaultdict(int)
-    for l in uniques:
-        libelles[l["libelle"]] += 1
-    for l in uniques:   # même libellé, prix différents : le CIP départage
-        if libelles[l["libelle"]] > 1:
-            l["libelle"] += f" (CIP {l['cip']})"
-    return uniques
-
-
-
 COULEUR_SAISIE = "FFF9DB"
 POLICE_SAISIE = Font(name=FONT_NAME, size=10, bold=True, color="1F4E9E")
 NOTE_FONT = Font(name=FONT_NAME, italic=True, size=9, color="666666")
-NB_LIGNES_EXCLUSION = 20
+NB_LIGNES_EXCLUSION = 300   # lignes de la liste d'exclusion (onglet Simulation remise)
+ZERO_TIRET = EUR_FMT
+TOTAL_HEX = GREY_LIGHT
 TOUS_DOSAGES = "Tous dosages"
 ROUGE = "C00000"
 IMPACT_FMT = '#,##0.00 €;[Red]-#,##0.00 €;"-"'
@@ -3104,17 +2991,19 @@ def _note(ws, row, texte, hauteur=None, ncols=9):
         ws.row_dimensions[row].height = hauteur
 
 
-def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
-    """Onglet de simulation : remise promise par un génériqueur, impact
-    d'exclusions de molécules (tous dosages ou un dosage, ou un CIP13) avec
-    taux de remontée propre, et projection 2027 de l'apixaban. Tout est en
-    formules sur 'Détail lignes' ; les cellules jaunes sont à saisir."""
+def build_sheet_simulation_remise(wb, all_rows, n_detail):
+    """Onglet de simulation : remise promise par un génériqueur et liste
+    d'exclusions de l'assiette (molécule tous dosages ou un dosage, ou CIP13),
+    chaque référence avec son propre taux (0 %, 2,5 % sur facture, taux de
+    remontée réduit...). CA brut de la liste extrait ligne par ligne et mois
+    par mois. Tout est en formules sur 'Détail lignes' ; les cellules jaunes
+    sont à saisir. Remplit aussi la colonne AC de 'Détail lignes' (ligne de
+    facture couverte ou non par la liste)."""
     from openpyxl.worksheet.datavalidation import DataValidation
-    import datetime
 
     ws = wb.create_sheet("Simulation remise")
     ws.sheet_view.showGridLines = False
-    ws["A1"] = "Simulation de remise génériqueur"
+    ws["A1"] = "Simulation de remise génériqueur et liste d'exclusions"
     ws["A1"].font = TITLE_FONT
     ws["A2"] = ("Cellules jaunes à saisir, tout le reste se recalcule. Assiette = génériques du répertoire, "
                 "remboursables, du génériqueur choisi, tous canaux, hors références déjà exclues des assiettes "
@@ -3130,19 +3019,23 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
             dosages[r["molecule"]].add(r.get("dosage") or "")
     molecules = sorted(dosages)
     labos = sorted({r["genericqueur"] for r in rep})
+    tous_labos = sorted({r["genericqueur"] for r in all_rows if r.get("est_genericqueur") and r.get("genericqueur")
+                         and not r["genericqueur"].startswith(("__", "À CLASSIFIER"))})
     mois_par_annee = defaultdict(set)
     for r in all_rows:
         a = annee_de(r.get("periode"))
         if a:
             mois_par_annee[a].add(r["periode"])
     annees = sorted(mois_par_annee)
-    for col, titre in (("A", "Molécules"), ("C", "Génériqueurs"), ("E", "Année"), ("F", "Mois couverts"),
-                       ("G", "Molécule"), ("H", "Dosage")):
+    for col, titre in (("A", "Molécules"), ("C", "Génériqueurs (répertoire)"), ("E", "Année"),
+                       ("F", "Mois couverts"), ("G", "Molécule"), ("H", "Dosage"), ("J", "Génériqueurs")):
         li[f"{col}1"] = titre
     for i, m in enumerate(molecules, start=2):
         li.cell(row=i, column=1, value=m)
     for i, l in enumerate(labos, start=2):
         li.cell(row=i, column=3, value=l)
+    for i, l in enumerate(tous_labos, start=2):
+        li.cell(row=i, column=10, value=l)
     for i, a in enumerate(annees, start=2):
         li.cell(row=i, column=5, value=a)
         li.cell(row=i, column=6, value=len(mois_par_annee[a]))
@@ -3155,50 +3048,40 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
             li.cell(row=row, column=7, value=m)
             li.cell(row=row, column=8, value=d)
             row += 1
+    fin_dos = max(2, row - 1)
     fin_mol, fin_lab, fin_an = max(2, len(molecules) + 1), max(2, len(labos) + 1), len(annees) + 2
-    # Princeps ayant un générique (section « Nouvelles entrées ») : colonnes J à O, molécules en Q.
-    princeps = princeps_presentations(bdpm)
-    for col, titre in zip("JKLMNO", ("Molécule (princeps)", "Présentation", "Prix public princeps",
-                                     "Prix public générique", "Prix d'achat générique estimé", "CIP13 princeps")):
-        li[f"{col}1"] = titre
-    for i, p in enumerate(princeps, start=2):
-        for col, cle in zip("JKLMNO", ("molecule", "libelle", "prix_princeps", "prix_generique_public",
-                                       "prix_achat_generique", "cip")):
-            li[f"{col}{i}"] = p[cle]
-    molecules_princeps = sorted({p["molecule"] for p in princeps})
-    li["Q1"] = "Molécules (princeps)"
-    for i, m in enumerate(molecules_princeps, start=2):
-        li[f"Q{i}"] = m
-    dv_princeps = DataValidation(type="list", formula1=f"=Listes!$Q$2:$Q${max(2, len(molecules_princeps) + 1)}",
-                                 allow_blank=True, showErrorMessage=False)
-    ws.add_data_validation(dv_princeps)
     li.sheet_state = "hidden"
 
     # ----- Plages de 'Détail lignes' -----------------------------------------
     D = "'Détail lignes'"
     rg = lambda c: f"{D}!${c}$2:${c}${n_detail}"
-    CIP, LIB, LAB, TYP, REM, CA, RMS, EXB, EXE, MOL, ANN, DOS = (
-        rg(c) for c in ("B", "C", "D", "F", "H", "L", "N", "S", "U", "Y", "Z", "AA"))
+    PER, CIP, LIB, LAB, TYP, REM, CA, RMS, EXB, EXE, MOL, ANN, DOS, LST = (
+        rg(c) for c in ("A", "B", "C", "D", "F", "H", "L", "N", "S", "U", "Y", "Z", "AA", "AC"))
     base = (f'{LAB},$B$5,{TYP},"Générique (répertoire)",{REM},"<>{NON_REMBOURSE}",'
-            f'{EXB},"{EXCL_NON}",{EXE},"{EXCL_NON}",{ANN},$L$5')
+            f'{EXB},"{EXCL_NON}",{EXE},"{EXCL_NON}",{ANN},$N$5')
+    periodes = sorted({r["periode"] for r in all_rows if annee_de(r.get("periode"))}, key=periode_sort_key)
 
-    # Disposition : exclusions lignes p1..pn, total tx, « Détail du calcul » à partir de R_DET
-    p1 = 17
+    # ----- Disposition ----------------------------------------------------------
+    R_DET = 16                                   # détail du calcul : R_DET .. R_DET + 7
+    rm = R_DET + 10                              # CA brut de la liste par mois
+    m1 = rm + 2
+    mt = m1 + len(periodes)                      # total mensuel
+    rx = mt + 3                                  # liste d'exclusions
+    tx = rx + 3                                  # ligne TOTAL, au-dessus de la liste
+    p1 = tx + 1
     pn = p1 + NB_LIGNES_EXCLUSION - 1
-    tx = pn + 1
-    R_DET = tx + 4
-    ASS, PROM_SANS, PROM_AVEC, FACT = f"$B${R_DET}", f"$B${R_DET + 2}", f"$C${R_DET + 2}", f"$B${R_DET + 4}"
+    ASS, PROM_SANS, PROM_AVEC = f"$B${R_DET}", f"$B${R_DET + 2}", f"$C${R_DET + 2}"
     TAUX, MOIS = "$B$6", "$F$6"
 
     # ----- 1. Paramètres -------------------------------------------------------
-    _titre_section(ws, 4, "PARAMÈTRES", 9)
-    for row, lib in ((5, "Génériqueur"), (6, "Remise promise sur l'assiette"),
-                     (7, "Montant de remise annoncé par le labo (€)")):
-        _cellule(ws, f"A{row}", lib, font=BOLD_FONT, bordure=False)
-    for row, lib in ((5, "Année analysée"), (6, "Mois couverts par les factures"),
-                     (7, "Taux correspondant au montant annoncé")):
-        ws.merge_cells(f"D{row}:E{row}")
-        _cellule(ws, f"D{row}", lib, font=BOLD_FONT, bordure=False)
+    _titre_section(ws, 4, "PARAMÈTRES", 12)
+    for r_, lib in ((5, "Génériqueur"), (6, "Remise promise sur l'assiette"),
+                    (7, "Montant de remise annoncé par le labo (€)")):
+        _cellule(ws, f"A{r_}", lib, font=BOLD_FONT, bordure=False)
+    for r_, lib in ((5, "Année analysée"), (6, "Mois couverts par les factures"),
+                    (7, "Taux correspondant au montant annoncé")):
+        ws.merge_cells(f"D{r_}:E{r_}")
+        _cellule(ws, f"D{r_}", lib, font=BOLD_FONT, bordure=False)
     ws["B5"] = "BIOGARAN" if "BIOGARAN" in labos else (labos[0] if labos else "")
     _saisie(ws["B5"])
     ws["B6"] = PLAFOND_REMISE_GENERIQUES
@@ -3210,18 +3093,18 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
     ws["F6"] = f"=IFERROR(VLOOKUP(F5,Listes!$E$2:$F${fin_an},2,FALSE),12)"
     _saisie(ws["F6"], "0")
     _cellule(ws, "F7", f'=IF(B7="","",IFERROR(B7/{ASS},""))', PCT1)
-    ws["L5"] = '=IF(F5="Toutes","<>",F5)'   # critère année (colonne technique masquée)
+    ws["N5"] = '=IF(F5="Toutes","<>",F5)'   # critère année (colonne technique masquée)
     _note(ws, 8, "Remise promise : 40 % par défaut (plafond légal), à remplacer par le taux annoncé. "
                  "Montant annoncé : facultatif, pour comparer avec le calcul. Mois couverts : sert à "
-                 "ramener les montants sur 12 mois.", 26)
+                 "ramener les montants sur 12 mois.", 26, ncols=12)
 
     # ----- 2. Synthèse ---------------------------------------------------------
-    _titre_section(ws, 10, "SYNTHÈSE", 9)
+    _titre_section(ws, 10, "SYNTHÈSE", 12)
     kpis = [
         ("A", "A", "Assiette de remise", f"={ASS}", EUR_FMT, NAVY),
-        ("B", "C", "Remise promise sans exclusion", f"={PROM_SANS}", EUR_FMT, NAVY),
-        ("D", "E", "Impact des exclusions (€)", f"=H{tx}", IMPACT_FMT, ROUGE),
-        ("F", "G", "Impact (% de la remise promise)", f"=I{tx}", IMPACT_PCT, ROUGE),
+        ("B", "C", "CA brut de la liste d'exclusion", f"=D{tx}", EUR_FMT, NAVY),
+        ("D", "E", "Remise promise sans exclusion", f"={PROM_SANS}", EUR_FMT, NAVY),
+        ("F", "G", "Impact de la liste d'exclusion (€)", f"=K{tx}", IMPACT_FMT, ROUGE),
         ("H", "I", "Remise promise avec exclusions", f"={PROM_AVEC}", EUR_FMT, "1F6F43"),
     ]
     for c1, c2, lib, f, fmt, couleur in kpis:
@@ -3244,78 +3127,17 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
     ws.row_dimensions[11].height = 28
     ws.row_dimensions[12].height = 34
 
-    # ----- 3. Exclusions -------------------------------------------------------
-    _titre_section(ws, 14, "EXCLUSIONS ET MOLÉCULES REMONTÉES À UN TAUX RÉDUIT", 9)
-    _note(ws, 15, "Molécule : taper les premières lettres puis choisir dans la liste, ou saisir un CIP13 "
-                  "(une seule présentation). Dosage : « Tous dosages » par défaut, ou choisir un dosage dans "
-                  "la liste. Taux de remontée : vide = 0 % (exclusion totale), sinon le taux réduit consenti. "
-                  "Ne pas saisir une molécule et l'un de ses CIP13 : la même ligne serait comptée deux fois.", 38)
-    _entetes(ws, 16, ["Molécule ou CIP13", "Dosage", "Désignation trouvée", "CA concerné (€)",
-                      "Part de l'assiette", "Taux de remontée", "Remise promise sur ces lignes (€)",
-                      "Impact (€)", "Impact (% de la remise promise)"])
-    ws.row_dimensions[16].height = 44
-    dv_mol = DataValidation(type="list", formula1=f"=Listes!$A$2:$A${fin_mol}", allow_blank=True,
-                            showErrorMessage=False)
-    ws.add_data_validation(dv_mol)
-    for r in range(p1, pn + 1):
-        k, n = f"$K{r}", f"$L{r}"
-        def selon(fonction, somme=""):
-            return (f'IF({k}="CIP",{fonction}({somme}{base},{CIP},$A{r}),'
-                    f'IF({k}="MOL",{fonction}({somme}{base},{MOL},$A{r}),'
-                    f'{fonction}({somme}{base},{MOL},$A{r},{DOS},$B{r})))')
-        _saisie(ws.cell(row=r, column=1), "@")
-        ws.cell(row=r, column=2, value=TOUS_DOSAGES)
-        _saisie(ws.cell(row=r, column=2), "@")
-        ws.cell(row=r, column=3, value=(
-            f'=IF({k}="","",IF({k}="CIP",IFERROR(INDEX({LIB},MATCH($A{r}&"",{CIP},0)),"CIP absent des factures"),'
-            f'IF(COUNTIF(Listes!$A$2:$A${fin_mol},$A{r})=0,"Molécule absente de la liste",'
-            f'IF({n}=0,"Aucun achat sur l\'assiette",{n}&" ligne(s) de facture"))))'))
-        ws.cell(row=r, column=4, value=f'=IF({k}="","",{selon("SUMIFS", CA + ",")})')
-        ws.cell(row=r, column=5, value=f'=IF({k}="","",IFERROR(D{r}/{ASS},0))')
-        _saisie(ws.cell(row=r, column=6), PCT1)
-        ws.cell(row=r, column=7, value=f'=IF({k}="","",D{r}*N(F{r}))')
-        ws.cell(row=r, column=8, value=f'=IF({k}="","",-D{r}*({TAUX}-N(F{r})))')
-        ws.cell(row=r, column=9, value=f'=IF({k}="","",IFERROR(H{r}/{PROM_SANS},0))')
-        ws.cell(row=r, column=11, value=(
-            f'=IF(A{r}="","",IF(AND(LEN(A{r})=13,ISNUMBER(--A{r})),"CIP",'
-            f'IF(OR(B{r}="",B{r}="{TOUS_DOSAGES}"),"MOL","DOS")))'))
-        ws.cell(row=r, column=12, value=f'=IF({k}="","",{selon("COUNTIFS")})')
-        for c, fmt in ((3, None), (4, EUR_FMT), (5, PCT1), (7, EUR_FMT), (8, IMPACT_FMT), (9, IMPACT_PCT)):
-            _cellule(ws, f"{get_column_letter(c)}{r}", fmt=fmt)
-        ws.cell(row=r, column=8).font = Font(name=FONT_NAME, size=10, bold=True)
-        dv_dos = DataValidation(
-            type="list", allow_blank=True, showErrorMessage=False,
-            formula1=(f"OFFSET(Listes!$H$1,MATCH($A{r},Listes!$G$1:$G${row},0)-1,0,"
-                      f"MAX(1,COUNTIF(Listes!$G$1:$G${row},$A{r})),1)"))
-        dv_dos.add(f"B{r}")
-        ws.add_data_validation(dv_dos)
-    dv_mol.add(f"A{p1}:A{pn}")
-    ws.cell(row=tx, column=1, value="TOTAL — toutes exclusions")
-    for c in (4, 5, 7, 8):
-        L = get_column_letter(c)
-        ws.cell(row=tx, column=c, value=f"=SUM({L}{p1}:{L}{pn})")
-    ws.cell(row=tx, column=6, value=f"=IFERROR(G{tx}/D{tx},0)")
-    ws.cell(row=tx, column=9, value=f"=IFERROR(H{tx}/{PROM_SANS},0)")
-    for c in range(1, 10):
-        cell = ws.cell(row=tx, column=c)
-        cell.font, cell.fill, cell.border = BOLD_FONT, TOTAL_FILL, THIN_BORDER
-    for c, fmt in ((4, EUR_FMT), (5, PCT1), (6, PCT1), (7, EUR_FMT), (8, IMPACT_FMT), (9, IMPACT_PCT)):
-        ws.cell(row=tx, column=c).number_format = fmt
-    ws.row_dimensions[tx].height = 20
-
-    # ----- 4. Détail du calcul ---------------------------------------------------
+    # ----- 3. Détail du calcul ---------------------------------------------------
     r0 = R_DET - 2
-    _titre_section(ws, r0, "DÉTAIL DU CALCUL", 9)
+    _titre_section(ws, r0, "DÉTAIL DU CALCUL", 12)
     _entetes(ws, r0 + 1, ["", "Sans exclusion", "Avec exclusions", "Écart"], hauteur=20)
-    sumifs_ca, sumifs_rms = f"=SUMIFS({CA},{base})", f"=SUMIFS({RMS},{base})"
-    t = tx
     lignes = [
-        ("Assiette de remise (€)", sumifs_ca, f"=B{R_DET}", EUR_FMT),
-        ("dont CA exclu ou remonté à taux réduit (€)", "=0", f"=D{t}", EUR_FMT),
-        ("Remise promise (€)", f"=B{R_DET}*{TAUX}", f"=(B{R_DET}-D{t})*{TAUX}+G{t}", EUR_FMT),
+        ("Assiette de remise (€)", f"=SUMIFS({CA},{base})", f"=B{R_DET}", EUR_FMT),
+        ("dont CA brut de la liste d'exclusion (€)", "=0", f"=D{tx}", EUR_FMT),
+        ("Remise promise (€)", f"=B{R_DET}*{TAUX}", f"=(B{R_DET}-D{tx})*{TAUX}+I{tx}", EUR_FMT),
         ("Taux de remise effectif sur l'assiette", f"=IFERROR(B{R_DET + 2}/B{R_DET},0)",
          f"=IFERROR(C{R_DET + 2}/B{R_DET},0)", PCT1),
-        ("Remise déjà facturée (€)", sumifs_rms, f"=B{R_DET + 4}", EUR_FMT),
+        ("Remise déjà facturée (€)", f"=SUMIFS({RMS},{base})", f"=B{R_DET + 4}", EUR_FMT),
         ("Complément à percevoir (€)", f"=MAX(0,B{R_DET + 2}-B{R_DET + 4})",
          f"=MAX(0,C{R_DET + 2}-C{R_DET + 4})", EUR_FMT),
         ("Écart avec le montant annoncé par le labo (€)", f'=IF($B$7="","",B{R_DET + 2}-$B$7)',
@@ -3324,127 +3146,136 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
          f"=IFERROR(C{R_DET + 2}*12/{MOIS},0)", EUR_FMT),
     ]
     for i, (lib, fb, fc, fmt) in enumerate(lignes):
-        r = R_DET + i
+        r_ = R_DET + i
         gras = i in (0, 2, 5)
-        _cellule(ws, f"A{r}", lib, font=BOLD_FONT if gras else NORMAL_FONT)
-        _cellule(ws, f"B{r}", fb, fmt, BOLD_FONT if gras else NORMAL_FONT)
-        _cellule(ws, f"C{r}", fc, fmt, BOLD_FONT if gras else NORMAL_FONT)
-        _cellule(ws, f"D{r}", f'=IF(OR(B{r}="",C{r}=""),"",C{r}-B{r})',
+        _cellule(ws, f"A{r_}", lib, font=BOLD_FONT if gras else NORMAL_FONT)
+        _cellule(ws, f"B{r_}", fb, fmt, BOLD_FONT if gras else NORMAL_FONT)
+        _cellule(ws, f"C{r_}", fc, fmt, BOLD_FONT if gras else NORMAL_FONT)
+        _cellule(ws, f"D{r_}", f'=IF(OR(B{r_}="",C{r_}=""),"",C{r_}-B{r_})',
                  IMPACT_PCT if fmt == PCT1 else IMPACT_FMT, BOLD_FONT if gras else NORMAL_FONT)
-    fin_det = R_DET + len(lignes) - 1
-    _note(ws, fin_det + 1, "Complément à percevoir = remise promise − remise déjà facturée sur toutes les lignes "
-                           "de l'assiette. Écart positif avec le montant annoncé = le calcul donne plus que "
-                           "l'annonce du labo.", 26)
+    _note(ws, R_DET + len(lignes), (
+        "Avec exclusions : les références de la liste sortent de l'assiette au taux promis et rapportent "
+        "seulement la remise convenue pour elles (colonne I de la liste). Complément à percevoir = remise "
+        "promise − remise déjà facturée sur toutes les lignes de l'assiette. Écart positif avec le montant "
+        "annoncé = le calcul donne plus que l'annonce du labo."), 38, ncols=12)
 
-    # ----- 5. Nouvelles entrées au répertoire -----------------------------------
-    r5 = fin_det + 3
-    _titre_section(ws, r5, "NOUVELLES ENTRÉES AU RÉPERTOIRE (SORTIES DE GÉNÉRIQUES) : PROJECTION 2027", 9)
-    _note(ws, r5 + 1, (
-        "Choisir jusqu'à 3 molécules et saisir les boîtes du princeps vendues en 2026 : le CA générique "
-        "correspondant s'affiche aussitôt (substitution 100 % par défaut, modifiable). Présentations et prix : "
-        f"BDPM au {datetime.date.today():%d/%m/%Y} (présentations du princeps ayant un générique de même "
-        "conditionnement). Prix d'achat brut HT du générique = prix fabricant HT (déduit du prix public par le "
-        "barème de marge officinale) + marge grossiste 6,93 % (minimum 0,22 € par boîte à partir du "
-        "20/01/2027), modifiable. Hypothèse : mêmes volumes en 2027 qu'en 2026. "
-        f"{NB_PRESENTATIONS} présentations au plus par molécule."), 52)
-    r = r5 + 2
-    blocs = []          # (cellule molécule, cellule taux, ligne du sous-total)
-    lignes_pct = []
-    for s in range(NB_NOUVELLES_MOLECULES):
-        r_mol = r
-        _cellule(ws, f"A{r_mol}", f"Molécule {s + 1}", font=BOLD_FONT, bordure=False)
-        ws.merge_cells(f"B{r_mol}:C{r_mol}")
-        if s == 0 and MOLECULE_APIXABAN in molecules_princeps:
-            ws[f"B{r_mol}"] = MOLECULE_APIXABAN
-        _saisie(ws[f"B{r_mol}"])
-        ws.merge_cells(f"D{r_mol}:E{r_mol}")
-        _cellule(ws, f"D{r_mol}", "Remise promise sur cette molécule", font=BOLD_FONT, bordure=False,
-                 align=Alignment(horizontal="right"))
-        ws[f"F{r_mol}"] = f"={TAUX}"
-        _saisie(ws[f"F{r_mol}"], PCT1)
-        lignes_pct.append(f"F{r_mol}")
-        dv_princeps.add(f"B{r_mol}")
-        h = r_mol + 1
-        _entetes(ws, h, ["Présentation du princeps", "Boîtes du princeps vendues en 2026",
-                         "Taux de substitution", "Boîtes de générique", "Prix d'achat HT du générique (€)",
-                         "CA générique correspondant (€)", "Remise promise (€)",
-                         "Prix public princeps hors hon. TTC (BDPM)", "Prix public générique hors hon. TTC (BDPM)"],
-                 hauteur=46)
-        d1 = h + 1
-        dn = d1 + NB_PRESENTATIONS - 1
-        for k in range(NB_PRESENTATIONS):
-            rr_ = d1 + k
-            # Colonne K (masquée) : rang de la présentation dans Listes, ou "".
-            ws[f"K{rr_}"] = (f'=IF($B${r_mol}="","",IFERROR(IF(INDEX(Listes!$J:$J,MATCH($B${r_mol},'
-                             f'Listes!$J:$J,0)+{k})=$B${r_mol},MATCH($B${r_mol},Listes!$J:$J,0)+{k},""),""))')
-            _cellule(ws, f"A{rr_}", f'=IF($K{rr_}="","",INDEX(Listes!$K:$K,$K{rr_}))')
-            _saisie(ws.cell(row=rr_, column=2), "#,##0")
-            ws.cell(row=rr_, column=3, value=1.0)
-            _saisie(ws.cell(row=rr_, column=3), "0%")
-            _cellule(ws, f"D{rr_}", f'=IF(OR($K{rr_}="",B{rr_}=""),"",N(B{rr_})*N(C{rr_}))', "#,##0")
-            ws.cell(row=rr_, column=5, value=f'=IF($K{rr_}="","",INDEX(Listes!$N:$N,$K{rr_}))')
-            _saisie(ws.cell(row=rr_, column=5), EUR_FMT)
-            _cellule(ws, f"F{rr_}", f'=IF(D{rr_}="","",N(D{rr_})*N(E{rr_}))', EUR_FMT, BOLD_FONT)
-            _cellule(ws, f"G{rr_}", f'=IF(F{rr_}="","",F{rr_}*$F${r_mol})', EUR_FMT)
-            _cellule(ws, f"H{rr_}", f'=IF($K{rr_}="","",INDEX(Listes!$L:$L,$K{rr_}))', EUR_FMT)
-            _cellule(ws, f"I{rr_}", f'=IF($K{rr_}="","",INDEX(Listes!$M:$M,$K{rr_}))', EUR_FMT)
-        # Taux de substitution grisé sur les lignes sans présentation.
-        ws.conditional_formatting.add(
-            f"C{d1}:C{dn}", FormulaRule(formula=[f'$K{d1}=""'], font=Font(color="FFFFFF"),
-                                        fill=PatternFill("solid", start_color="FFFFFF", end_color="FFFFFF")))
-        lignes_pct.append(f"C{d1}:C{dn}")
-        st = dn + 1
-        _cellule(ws, f"A{st}", f'="Sous-total "&IF($B${r_mol}="","molécule {s + 1}",$B${r_mol})',
-                 font=BOLD_FONT, fill=GREY_LIGHT)
-        for c, fmt in ((2, "#,##0"), (4, "#,##0"), (6, EUR_FMT), (7, EUR_FMT)):
-            L = get_column_letter(c)
-            _cellule(ws, f"{L}{st}", f"=SUM({L}{d1}:{L}{dn})", fmt, BOLD_FONT, GREY_LIGHT)
-        for c in (3, 5, 8, 9):
-            _cellule(ws, f"{get_column_letter(c)}{st}", fill=GREY_LIGHT)
-        blocs.append((f"$B${r_mol}", st))
-        r = st + 2
+    # ----- 4. CA brut de la liste, mois par mois ---------------------------------
+    _titre_section(ws, rm, "LISTE D'EXCLUSION : CA BRUT MOIS PAR MOIS (génériqueur et année choisis)", 12)
+    _entetes(ws, rm + 1, ["Mois", "CA brut de la liste (€)", "Remise facturée sur la liste (€)",
+                          "Taux facturé", "Assiette du mois (€)", "Part de l'assiette"], hauteur=32)
+    for i, per in enumerate(periodes):
+        r_ = m1 + i
+        _cellule(ws, f"A{r_}", per, align=Alignment(horizontal="center"))
+        _cellule(ws, f"B{r_}", f'=SUMIFS({CA},{base},{PER},$A{r_},{LST},"Oui")', ZERO_TIRET)
+        _cellule(ws, f"C{r_}", f'=SUMIFS({RMS},{base},{PER},$A{r_},{LST},"Oui")', ZERO_TIRET)
+        _cellule(ws, f"D{r_}", f'=IFERROR(C{r_}/B{r_},"")', PCT1)
+        _cellule(ws, f"E{r_}", f"=SUMIFS({CA},{base},{PER},$A{r_})", ZERO_TIRET)
+        _cellule(ws, f"F{r_}", f'=IFERROR(B{r_}/E{r_},"")', PCT1)
+    _cellule(ws, f"A{mt}", "TOTAL", font=BOLD_FONT, fill=TOTAL_HEX)
+    if periodes:
+        for c in "BCE":
+            _cellule(ws, f"{c}{mt}", f"=SUM({c}{m1}:{c}{mt - 1})", EUR_FMT, BOLD_FONT,
+                     TOTAL_HEX)
+    _cellule(ws, f"D{mt}", f'=IFERROR(C{mt}/B{mt},"")', PCT1, BOLD_FONT, TOTAL_HEX)
+    _cellule(ws, f"F{mt}", f'=IFERROR(B{mt}/E{mt},"")', PCT1, BOLD_FONT, TOTAL_HEX)
+    _note(ws, mt + 1, "Une ligne de facture couverte par plusieurs références de la liste n'est comptée qu'une "
+                      "fois ici. Le détail ligne à ligne est filtrable dans 'Détail lignes', colonne AC "
+                      "« Liste d'exclusion (Simulation remise) ».", 26, ncols=12)
 
-    rp = r
-    _titre_section(ws, rp, "PROJECTION 2027", 9)
-    _entetes(ws, rp + 1, ["", "Assiette (€)", "Remise promise (€)"], hauteur=20)
-    q = rp + 2
-    deja = "+".join(f'IF({m}="",0,SUMIFS({CA},{base},{MOL},{m}))' for m, _ in blocs)
-    ca_new = "+".join(f"F{st}" for _, st in blocs)
-    rem_new = "+".join(f"G{st}" for _, st in blocs)
-    projection = [
-        ("Sur 12 mois hors nouvelles molécules, exclusions comprises",
-         f"=IFERROR(({ASS}-({deja}))*12/{MOIS},0)",
-         f"=IFERROR(({PROM_AVEC}-({deja})*{TAUX})*12/{MOIS},0)", False),
-        ("Nouvelles molécules 2027 (ajout)", f"={ca_new}", f"={rem_new}", False),
-        ("Projection 2027, nouvelles molécules comprises", f"=B{q}+B{q + 1}", f"=C{q}+C{q + 1}", True),
-        ("Hausse due aux nouvelles molécules", f"=IFERROR(B{q + 1}/B{q},0)", f"=IFERROR(C{q + 1}/C{q},0)", False),
-    ]
-    for i, (lib, fb, fc, gras) in enumerate(projection):
-        rr_ = q + i
-        fmt = PCT1 if i == 3 else EUR_FMT
-        police = Font(name=FONT_NAME, size=11, bold=True, color="1F6F43") if gras else NORMAL_FONT
-        _cellule(ws, f"A{rr_}", lib, font=BOLD_FONT if gras else NORMAL_FONT)
-        _cellule(ws, f"B{rr_}", fb, fmt, police)
-        _cellule(ws, f"C{rr_}", fc, fmt, police)
-    _note(ws, q + len(projection), "Les achats de ces molécules déjà présents dans les factures analysées sont "
-                                   "retirés de la base 12 mois pour ne pas être comptés deux fois. Ne pas mettre "
-                                   "ces molécules dans la liste d'exclusions : utiliser leur taux propre.", 26)
+    # ----- 5. Liste d'exclusion --------------------------------------------------
+    _titre_section(ws, rx, f"LISTE D'EXCLUSION DE L'ASSIETTE ({NB_LIGNES_EXCLUSION} LIGNES DISPONIBLES)", 12)
+    _note(ws, rx + 1, (
+        "Colonne A : taper une molécule (premières lettres puis choix dans la liste) ou un CIP13 ; une liste "
+        "reçue du labo peut être collée d'un bloc (molécules ou CIP13 en A, dosages éventuels en B, taux en H). "
+        "Dosage vide = tous dosages. Taux convenu (H) = remise totale sur ces lignes, facture comprise : 0 %, "
+        "2,5 %, ou le taux de remontée réduit ; vide = pas de remontée, seule la remise facturée est retenue. "
+        "Ne pas saisir une molécule et l'un de ses CIP13 : la même ligne serait comptée deux fois."), 52, ncols=12)
+    _entetes(ws, rx + 2, ["Molécule ou CIP13", "Dosage", "Désignation trouvée", "CA brut (€)",
+                          "Part de l'assiette", "Remise facturée (€)", "Taux facturé",
+                          "Taux convenu (facture comprise)", "Remise attendue (€)",
+                          "Complément à percevoir (€)", "Impact vs remise promise (€)",
+                          "Impact (% de la remise promise)"], hauteur=48)
+    ws.cell(row=tx, column=1, value="TOTAL — liste d'exclusion")
+    for c in "DFIJK":
+        ws[f"{c}{tx}"] = f"=SUM({c}{p1}:{c}{pn})"
+    ws[f"E{tx}"] = f"=IFERROR(D{tx}/{ASS},0)"
+    ws[f"G{tx}"] = f"=IFERROR(F{tx}/D{tx},0)"
+    ws[f"H{tx}"] = f"=IFERROR(I{tx}/D{tx},0)"
+    ws[f"L{tx}"] = f"=IFERROR(K{tx}/{PROM_SANS},0)"
+    for c in range(1, 13):
+        cell = ws.cell(row=tx, column=c)
+        cell.font, cell.fill, cell.border = BOLD_FONT, TOTAL_FILL, THIN_BORDER
+    for c, fmt in (("D", EUR_FMT), ("E", PCT1), ("F", EUR_FMT), ("G", PCT1), ("H", PCT1), ("I", EUR_FMT),
+                   ("J", EUR_FMT), ("K", IMPACT_FMT), ("L", IMPACT_PCT)):
+        ws[f"{c}{tx}"].number_format = fmt
+    ws.row_dimensions[tx].height = 20
+
+    for r_ in range(p1, pn + 1):
+        k, n = f"$N{r_}", f"$O{r_}"
+
+        def selon(fonction, somme=""):
+            return (f'IF({k}="CIP",{fonction}({somme}{base},{CIP},$A{r_}),'
+                    f'IF({k}="MOL",{fonction}({somme}{base},{MOL},$A{r_}),'
+                    f'{fonction}({somme}{base},{MOL},$A{r_},{DOS},$B{r_})))')
+        _saisie(ws.cell(row=r_, column=1))
+        _saisie(ws.cell(row=r_, column=2))
+        ws[f"C{r_}"] = (
+            f'=IF({k}="","",IF({k}="CIP",IFERROR(INDEX({LIB},MATCH($A{r_}&"",{CIP},0)),"CIP absent des factures"),'
+            f'IF(COUNTIF(Listes!$A$2:$A${fin_mol},$A{r_})=0,"Molécule absente des achats du répertoire",'
+            f'IF({n}=0,"Aucun achat sur l\'assiette",{n}&" ligne(s) de facture"))))')
+        ws[f"D{r_}"] = f'=IF({k}="","",{selon("SUMIFS", CA + ",")})'
+        ws[f"E{r_}"] = f'=IF({k}="","",IFERROR(D{r_}/{ASS},0))'
+        ws[f"F{r_}"] = f'=IF({k}="","",{selon("SUMIFS", RMS + ",")})'
+        ws[f"G{r_}"] = f'=IF({k}="","",IFERROR(F{r_}/D{r_},0))'
+        _saisie(ws.cell(row=r_, column=8), PCT1)
+        ws[f"I{r_}"] = f'=IF({k}="","",IF(H{r_}="",F{r_},D{r_}*H{r_}))'
+        ws[f"J{r_}"] = f'=IF({k}="","",MAX(0,I{r_}-F{r_}))'
+        ws[f"K{r_}"] = f'=IF({k}="","",I{r_}-D{r_}*{TAUX})'
+        ws[f"L{r_}"] = f'=IF({k}="","",IFERROR(K{r_}/{PROM_SANS},0))'
+        ws[f"N{r_}"] = (f'=IF(A{r_}="","",IF(AND(LEN(A{r_})=13,ISNUMBER(--A{r_})),"CIP",'
+                        f'IF(OR(B{r_}="",B{r_}="{TOUS_DOSAGES}"),"MOL","DOS")))')
+        ws[f"O{r_}"] = f'=IF({k}="","",{selon("COUNTIFS")})'
+        for c, fmt in (("C", None), ("D", EUR_FMT), ("E", PCT1), ("F", EUR_FMT), ("G", PCT1),
+                       ("I", EUR_FMT), ("J", EUR_FMT), ("K", IMPACT_FMT), ("L", IMPACT_PCT)):
+            _cellule(ws, f"{c}{r_}", fmt=fmt)
+        ws[f"D{r_}"].font = BOLD_FONT
+
+    # ----- Colonne AC de 'Détail lignes' : ligne couverte par la liste ? ----------
+    S = "'Simulation remise'"
+    SA, SB, SN = (f"{S}!${c}${p1}:${c}${pn}" for c in ("A", "B", "N"))
+    det = wb["Détail lignes"]
+    for i in range(2, n_detail + 1):
+        det[f"AC{i}"] = (f'=IF(OR(COUNTIFS({SA},$B{i},{SN},"CIP")>0,'
+                         f'AND($Y{i}<>"",COUNTIFS({SA},$Y{i},{SN},"MOL")>0),'
+                         f'AND($Y{i}<>"",COUNTIFS({SA},$Y{i},{SB},$AA{i},{SN},"DOS")>0)),"Oui","Non")')
+        det[f"AC{i}"].font = NORMAL_FONT
 
     # ----- Validations et mise en page ------------------------------------------
+    dv_mol = DataValidation(type="list", formula1=f"=Listes!$A$2:$A${fin_mol}", allow_blank=True,
+                            showErrorMessage=False)
+    dv_mol.add(f"A{p1}:A{pn}")
+    # Formule relative à la première cellule de la plage : chaque ligne propose
+    # les dosages de sa propre molécule.
+    dv_dos = DataValidation(
+        type="list", allow_blank=True, showErrorMessage=False,
+        formula1=(f"OFFSET(Listes!$H$1,MATCH($A{p1},Listes!$G$1:$G${fin_dos},0)-1,0,"
+                  f"MAX(1,COUNTIF(Listes!$G$1:$G${fin_dos},$A{p1})),1)"))
+    dv_dos.add(f"B{p1}:B{pn}")
     dv_lab = DataValidation(type="list", formula1=f"=Listes!$C$2:$C${fin_lab}", allow_blank=False)
     dv_lab.add("B5")
     dv_an = DataValidation(type="list", formula1=f"=Listes!$E$2:$E${fin_an}", allow_blank=False)
     dv_an.add("F5")
     dv_pct = DataValidation(type="decimal", operator="between", formula1="0", formula2="1", allow_blank=True,
                             error="Saisir un pourcentage entre 0 % et 100 %.", errorTitle="Taux")
-    for ref in ["B6", f"F{p1}:F{pn}"] + lignes_pct:
-        dv_pct.add(ref)
-    for dv in (dv_lab, dv_an, dv_pct):
+    dv_pct.add("B6")
+    dv_pct.add(f"H{p1}:H{pn}")
+    for dv in (dv_mol, dv_dos, dv_lab, dv_an, dv_pct):
         ws.add_data_validation(dv)
 
-    autosize(ws, {"A": 38, "B": 16, "C": 32, "D": 15, "E": 15, "F": 16, "G": 17, "H": 17, "I": 17})
-    ws.column_dimensions["K"].hidden = True
-    ws.column_dimensions["L"].hidden = True
+    autosize(ws, {"A": 38, "B": 16, "C": 30, "D": 15, "E": 15, "F": 15, "G": 13, "H": 15, "I": 15,
+                  "J": 15, "K": 16, "L": 15})
+    for c in ("N", "O"):
+        ws.column_dimensions[c].hidden = True
     ws.page_setup.orientation = "landscape"
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
@@ -3453,603 +3284,197 @@ def build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm):
 
 
 # ---------------------------------------------------------------------------
-# Catalogues génériqueurs (onglet « Optimisation catalogue »)
+# Onglet « Hybrides » (demande pharmacien du 08/12/2026)
 # ---------------------------------------------------------------------------
-# Un génériqueur « a » un groupe générique s'il y commercialise au moins une
-# présentation générique. Trois sources, de la plus fiable à la moins fiable :
-#   1. le catalogue officiel du labo, s'il est fourni (fichier dans
-#      data/catalogues/ dont le nom contient le génériqueur : tous les CIP13
-#      qu'il contient sont lus, quelle que soit la mise en page) — il remplace
-#      alors la déduction BDPM pour ce labo ;
-#   2. sinon la BDPM : marque dans la dénomination (« APIXABAN BIOGARAN »,
-#      « FENTANYL BGR »), ou, si la dénomination ne porte aucune marque de
-#      génériqueur connue (génériques à nom de fantaisie, ex. EBILFUMIN),
-#      titulaire de l'AMM ou société du même groupe (Actavis -> Teva) ;
-#   3. dans tous les cas, les achats constatés dans les factures analysées.
-# Mots-clés recherchés dans la dénomination BDPM (abréviations comprises,
-# recensées sur la BDPM du 04/12/2026 : « BGR » = Biogaran, 82 spécialités) :
-MOTS_CLES_GENERIQUEUR = {
-    "BIOGARAN": ("BIOGARAN", "BGR"),
-    "EG LABO": ("EG",),
-    "ACCORD HEALTHCARE": ("ACCORD",),
-    "SUN PHARMA": ("SUN",),
-    "VIATRIS": ("VIATRIS", "MYLAN"),
-}
-# Titulaires d'AMM rattachés à un génériqueur (sociétés du même groupe) :
-TITULAIRES_GENERIQUEUR = {
-    "TEVA": ("TEVA", "ACTAVIS", "RATIOPHARM"),
-    "VIATRIS": ("VIATRIS", "MYLAN"),
-}
-# Mots fréquents des dénominations qui ne sont pas des marques.
-MOTS_NON_MARQUES = {"LP", "L.P.", "LAB", "LABO", "CONSEIL", "PHARMA", "SANTE", "FRANCE", "GENERIQUES", "ET", "DE",
-                    "DU", "LA", "LE", "ENFANTS", "ADULTES", "NOURRISSONS", "VITAMINE", "SANS", "SUCRE", "AVEC",
-                    "POUR", "MICROGRAMMES", "UI", "MG", "G", "ML", "K.S", "L.P", "ARGININE", "TOSILATE"}
-SEUIL_MARQUE = 5   # un mot présent sur au moins 5 molécules différentes est une marque de génériqueur
-DOSSIER_CATALOGUES = "catalogues"
+# Hybrides = spécialités inscrites au registre ANSM des groupes hybrides avec
+# le rôle H ; la référence (rôle R) est le princeps du groupe. Une liste de
+# molécules hybrides devrait être remontée par un génériqueur à un taux défini :
+# l'onglet liste chaque groupe hybride acheté, permet de le retenir ou non dans
+# cette liste, avec le taux général ou un taux propre, et chiffre la remise
+# attendue, le complément à percevoir et la remise si tous les hybrides du
+# groupe étaient achetés chez ce génériqueur.
 
-
-def generiqueurs_catalogue(genericqueurs):
-    """Génériqueurs proposés dans l'onglet (hors biosimilaires et clés
-    techniques)."""
-    return sorted({g for g in genericqueurs
-                   if g and "(" not in g and not g.startswith(("Générique", "__", "À CLASSIFIER"))})
-
-
-def _mots_marque(denomination, molecule):
-    """Mots de la dénomination avant le dosage, sans les mots de la molécule."""
-    d = _sans_accents_maj(denomination).split(",")[0]
-    d = re.sub(r"\d.*$", "", d)
-    mots_mol = set(re.split(r"[\s+]+", molecule))
-    return [m for m in re.split(r"[\s/()]+", d)
-            if len(m) > 1 and m not in mots_mol and m not in MOTS_SELS and m not in MOTS_NON_MARQUES]
-
-
-def charger_catalogues_fichiers(data_dir, labos):
-    """{génériqueur: set(CIP13)} lus dans data/catalogues/ (xlsx, xls, csv,
-    txt). Le génériqueur est reconnu dans le nom du fichier
-    (« catalogue_BIOGARAN_2027.xlsx »). Fichier illisible : signalé, ignoré."""
-    dossier = Path(data_dir) / DOSSIER_CATALOGUES
-    resultat = defaultdict(set)
-    if not dossier.is_dir():
-        return resultat
-    cip_re = re.compile(r"(?<!\d)(340\d{10})(?!\d)")
-    for f in sorted(dossier.iterdir()):
-        if f.suffix.lower() not in (".xlsx", ".xlsm", ".csv", ".txt"):
-            continue
-        nom = _sans_accents_maj(f.stem).replace("_", " ").replace("-", " ")
-        labos_fichier = [l for l in labos
-                         if any(re.search(r"(?<![A-Z0-9])" + re.escape(m) + r"(?![A-Z0-9])", nom)
-                                for m in MOTS_CLES_GENERIQUEUR.get(l, (l,)) + (l,))]
-        if len(labos_fichier) != 1:
-            print(f"  ⚠️  Catalogue {f.name} : génériqueur non reconnu dans le nom du fichier, ignoré",
-                  file=sys.stderr)
-            continue
-        try:
-            if f.suffix.lower() in (".xlsx", ".xlsm"):
-                from openpyxl import load_workbook
-                wb = load_workbook(f, read_only=True, data_only=True)
-                texte = "\n".join(str(v) for ws in wb.worksheets for row in ws.iter_rows(values_only=True)
-                                  for v in row if v is not None)
-            else:
-                texte = f.read_text(encoding="utf-8", errors="ignore")
-        except Exception as e:   # fichier corrompu ou protégé
-            print(f"  ⚠️  Catalogue {f.name} illisible ({e}), ignoré", file=sys.stderr)
-            continue
-        cips = set(cip_re.findall(texte.replace(" ", "")))
-        resultat[labos_fichier[0]] |= cips
-        print(f"  Catalogue {labos_fichier[0]} : {len(cips)} CIP13 lus dans {f.name}")
-    return resultat
-
-
-def catalogues_generiqueurs(bdpm, all_rows, labos, fichiers=None, inclure_achats=True):
-    """{code groupe (int) -> set(génériqueurs)}. `fichiers` : catalogues
-    officiels {labo: set(CIP13)} (prioritaires sur la BDPM pour ce labo)."""
-    fichiers = fichiers or {}
-    motifs = {l: [re.compile(r"(?<![A-Z0-9])" + re.escape(m) + r"(?![A-Z0-9])")
-                  for m in MOTS_CLES_GENERIQUEUR.get(l, (l,))] for l in labos}
-    titulaires = {l: TITULAIRES_GENERIQUEUR.get(l, (l,)) for l in labos}
-    cis_commercialises = {bdpm.cip13_to_cis[c] for c in bdpm.cip13_commercialise if c in bdpm.cip13_to_cis}
-    generiques = []   # (groupe, cis, dénomination, molécule)
-    molecules_du_mot = defaultdict(set)
-    for gid, cis_set in bdpm.groupe_to_cis.items():
-        if not gid.isdigit():
-            continue
-        mol = molecule_depuis_groupe(bdpm.groupe_libelle.get(gid, ""))
-        for cis in cis_set:
-            if bdpm.cis_to_type_generique.get(cis) == "0" or cis not in cis_commercialises:
-                continue
-            den = bdpm.cis_to_denomination.get(cis, "")
-            generiques.append((int(gid), cis, _sans_accents_maj(den), mol))
-            for m in _mots_marque(den, mol):
-                molecules_du_mot[m].add(mol)
-    marques = {m for m, mols in molecules_du_mot.items() if len(mols) >= SEUIL_MARQUE}
-    catalogue = defaultdict(set)
-    for gid, cis, den, mol in generiques:
-        par_nom = {l for l, ms in motifs.items() if l not in fichiers and any(m.search(den) for m in ms)}
-        if par_nom:
-            catalogue[gid] |= par_nom
-        elif not (set(_mots_marque(den, mol)) & marques):
-            tit = _sans_accents_maj(bdpm.cis_to_titulaire.get(cis, ""))
-            catalogue[gid] |= {l for l, ts in titulaires.items()
-                               if l not in fichiers and any(t in tit for t in ts)}
-    for labo, cips in fichiers.items():
-        for cip in cips:
-            gid = bdpm.cis_to_groupe.get(bdpm.cip13_to_cis.get(cip, ""), "")
-            if gid.isdigit() and bdpm.cis_to_type_generique.get(bdpm.cip13_to_cis[cip]) != "0":
-                catalogue[int(gid)].add(labo)
-    if inclure_achats:
-        for r in all_rows:
-            if r.get("groupe_code") and r.get("est_genericqueur") and r.get("genericqueur") in labos:
-                catalogue[r["groupe_code"]].add(r["genericqueur"])
-    return catalogue
-
-
-def controle_catalogues(catalogue_sans_achats, all_rows, labos):
-    """{labo: part du CA acheté chez ce labo dont le groupe est reconnu au
-    catalogue sans s'appuyer sur les achats} — mesure de fiabilité."""
-    total, reconnu = defaultdict(float), defaultdict(float)
-    for r in all_rows:
-        g, l = r.get("groupe_code"), r.get("genericqueur")
-        if g and r.get("est_genericqueur") and l in labos and r.get("type_medicament") == "Générique (répertoire)":
-            total[l] += r.get("ca_ppht") or 0
-            if l in catalogue_sans_achats.get(g, ()):
-                reconnu[l] += r.get("ca_ppht") or 0
-    return {l: (reconnu[l] / total[l] if total[l] else None) for l in labos}
-
-
-def _kpi(ws, row, c1, c2, libelle, formule, fmt, couleur):
-    if c1 != c2:
-        ws.merge_cells(f"{c1}{row}:{c2}{row}")
-        ws.merge_cells(f"{c1}{row + 1}:{c2}{row + 1}")
-    t = ws[f"{c1}{row}"]
-    t.value = libelle
-    t.font = Font(name=FONT_NAME, size=9, bold=True, color="FFFFFF")
-    t.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    v = ws[f"{c1}{row + 1}"]
-    v.value, v.number_format = formule, fmt
-    v.font = Font(name=FONT_NAME, size=15, bold=True, color=couleur)
-    v.alignment = Alignment(horizontal="center", vertical="center")
-    for col in range(ws[f"{c1}{row}"].column, ws[f"{c2}{row}"].column + 1):
-        ws.cell(row=row, column=col).fill = PatternFill("solid", start_color=couleur, end_color=couleur)
-        ws.cell(row=row + 1, column=col).fill = PatternFill("solid", start_color="F4F6FA", end_color="F4F6FA")
-        ws.cell(row=row, column=col).border = THIN_BORDER
-        ws.cell(row=row + 1, column=col).border = THIN_BORDER
-    ws.row_dimensions[row].height = 28
-    ws.row_dimensions[row + 1].height = 34
-
-
-COUV_SUGGESTION = 7      # lignes 7 à 9 de l'onglet Couverture : trio suggéré
-
-
-def _remplir_couverture(cov, labos, n_groupes, der_col, n1, nl, sources=None, fiabilite=None):
-    """Couverture du CA générique par les catalogues : chaque labo seul, puis
-    combinaison pas à pas (labo couvrant le plus, meilleur complément, puis
-    troisième). Formules sur 'Optimisation détail' (CA de l'année choisie) et
-    'Catalogues' (même ordre de lignes)."""
-    O, DT = "'Optimisation catalogue'", "'Optimisation détail'"
-    F = f"{DT}!$F${n1}:$F${nl}"
-    MAT = f"Catalogues!$B$2:${der_col}${n_groupes + 1}"
-    HDR = f"Catalogues!$B$1:${der_col}$1"
-    col = lambda lab: f"INDEX({MAT},0,MATCH({lab},{HDR},0))"
-    cov.sheet_view.showGridLines = False
-    cov["A1"] = "Couverture du CA générique par les catalogues des génériqueurs"
-    cov["A1"].font = TITLE_FONT
-    cov["A2"] = ("Avant toute proposition commerciale : quel génériqueur couvre le plus de vos achats de génériques "
-                 "(répertoire, remboursables), lequel le complète le mieux, puis lequel permet d'approcher 100 %. "
-                 "Catalogues d'après la BDPM et vos achats ; à confirmer avec les labos.")
-    cov["A2"].font = SUBTITLE_FONT
-    cov["A2"].alignment = Alignment(wrap_text=True, vertical="top")
-    cov.merge_cells("A2:J2")
-    cov.row_dimensions[2].height = 30
-    _cellule(cov, "A3", "Année analysée (choisie dans l'onglet Optimisation catalogue)", font=BOLD_FONT, bordure=False)
-    _cellule(cov, "D3", f"={O}!$B$11", "0", BOLD_FONT)
-    _cellule(cov, "E3", "CA générique analysé", font=BOLD_FONT, bordure=False)
-    _cellule(cov, "F3", f"=SUM({F})", EUR_FMT, BOLD_FONT)
-
-    _titre_section(cov, 5, "COMBINAISON SUGGÉRÉE (couverture maximale pas à pas)", 10)
-    _entetes(cov, 6, ["Étape", "Génériqueur", "CA couvert cumulé (€)", "Couverture cumulée",
-                      "Apport de ce labo", "CA restant non couvert (€)", "Groupes génériques couverts"], hauteur=32)
-    t1 = 13                      # tableau par génériqueur : lignes t1+1 .. t1+n
-    l1, ln = t1 + 1, t1 + len(labos)
-    rgl = lambda c: f"${c}${l1}:${c}${ln}"
-    etapes = [("1 — couvre le plus", "C"), ("2 — meilleur complément", "E"), ("3 — complément suivant", "G")]
-    for k, (lib, c_score) in enumerate(etapes):
-        r = COUV_SUGGESTION + k
-        _cellule(cov, f"A{r}", lib, font=BOLD_FONT)
-        sc = rgl(c_score)
-        _cellule(cov, f"B{r}", f"=INDEX({rgl('A')},MATCH(MAX({sc}),{sc},0))",
-                 font=Font(name=FONT_NAME, size=11, bold=True, color="1F4E9E"))
-        _cellule(cov, f"C{r}", f"=INDEX({rgl(c_score)},MATCH(B{r},{rgl('A')},0))", EUR_FMT)
-        _cellule(cov, f"D{r}", f"=IFERROR(C{r}/$F$3,0)", PCT1, BOLD_FONT)
-        _cellule(cov, f"E{r}", f"=IFERROR(D{r}-{'0' if k == 0 else f'D{r - 1}'},0)", PCT1)
-        _cellule(cov, f"F{r}", f"=$F$3-C{r}", EUR_FMT)
-        gr = ["(" + col(f"$B${COUV_SUGGESTION + j}") + '="x")' for j in range(k + 1)]
-        _cellule(cov, f"G{r}", f"=SUMPRODUCT(--({F}>0),--(({'+'.join(gr)})>0))", "#,##0")
-    cov.conditional_formatting.add(f"D{COUV_SUGGESTION}:D{COUV_SUGGESTION + 2}",
-                                   DataBarRule(start_type="num", start_value=0, end_type="num", end_value=1,
-                                               color="63BE7B", showValue=True))
-    r = COUV_SUGGESTION + 3
-    _cellule(cov, f"A{r}", "Votre combinaison", font=BOLD_FONT)
-    _cellule(cov, f"B{r}", f'={O}!$B$7&" + "&{O}!$F$7&" + "&{O}!$J$7', font=NORMAL_FONT)
-    gr_vous = ["IFERROR((" + col(f"{O}!{c}") + '="x"),0)' for c in ("$B$7", "$F$7", "$J$7")]
-    _cellule(cov, f"C{r}", f"=SUMPRODUCT({F},--(({'+'.join(gr_vous)})>0))", EUR_FMT)
-    _cellule(cov, f"D{r}", f"=IFERROR(C{r}/$F$3,0)", PCT1, BOLD_FONT)
-    _cellule(cov, f"F{r}", f"=$F$3-C{r}", EUR_FMT)
-    _note(cov, r + 1, "Étape 2 : labo qui ajoute le plus de CA couvert au labo de l'étape 1 ; étape 3 : idem avec "
-                      "les deux premiers. À égalité, ordre alphabétique.", 14, ncols=10)
-
-    _titre_section(cov, t1 - 1, "COUVERTURE PAR GÉNÉRIQUEUR", 10)
-    _entetes(cov, t1, ["Génériqueur", "Groupes génériques couverts", "CA couvert seul (€)", "Part du CA (seul)",
-                       "CA couvert avec l'étape 1 (€)", "Couverture avec l'étape 1",
-                       "CA couvert avec les étapes 1 et 2 (€)", "Couverture avec les étapes 1 et 2",
-                       "Source du catalogue", "Contrôle sur vos achats"], hauteur=46)
-    a1, a2 = f"$B${COUV_SUGGESTION}", f"$B${COUV_SUGGESTION + 1}"
-    for i, lab in enumerate(labos):
-        r = l1 + i
-        c_lab = f"INDEX({MAT},0,{i + 1})"
-        _cellule(cov, f"A{r}", lab, font=BOLD_FONT)
-        _cellule(cov, f"B{r}", f'=SUMPRODUCT(--({F}>0),--({c_lab}="x"))', "#,##0")
-        _cellule(cov, f"C{r}", f'=SUMPRODUCT({F},--({c_lab}="x"))', EUR_FMT)
-        _cellule(cov, f"D{r}", f"=IFERROR(C{r}/$F$3,0)", PCT1)
-        _cellule(cov, f"E{r}", f'=IF($A{r}={a1},-1,SUMPRODUCT({F},--((({c_lab}="x")+({col(a1)}="x"))>0)))',
-                 EUR_FMT)
-        _cellule(cov, f"F{r}", f'=IF(E{r}<0,"",IFERROR(E{r}/$F$3,0))', PCT1)
-        _cellule(cov, f"G{r}", (f'=IF(OR($A{r}={a1},$A{r}={a2}),-1,SUMPRODUCT({F},--((({c_lab}="x")+'
-                                f'({col(a1)}="x")+({col(a2)}="x"))>0)))'), EUR_FMT)
-        _cellule(cov, f"H{r}", f'=IF(G{r}<0,"",IFERROR(G{r}/$F$3,0))', PCT1)
-        _cellule(cov, f"I{r}", (sources or {}).get(lab, "BDPM (déduit)"))
-        f_ = (fiabilite or {}).get(lab)
-        _cellule(cov, f"J{r}", f_ if f_ is not None else "aucun achat", PCT1,
-                 align=Alignment(horizontal="right"))
-    # Les -1 (labo déjà retenu) restent dans les colonnes de calcul mais sont masqués à l'affichage.
-    for c in "EG":
-        for r in range(l1, ln + 1):
-            cov[f"{c}{r}"].number_format = '#,##0.00 €;"—";"-"'
-    for c in "DFH":
-        cov.conditional_formatting.add(f"{c}{l1}:{c}{ln}", DataBarRule(
-            start_type="num", start_value=0, end_type="num", end_value=1, color="5B9BD5", showValue=True))
-    for k in range(3):
-        cov.conditional_formatting.add(f"A{l1}:J{ln}", FormulaRule(
-            formula=[f"$A{l1}=$B${COUV_SUGGESTION + k}"],
-            fill=PatternFill("solid", start_color="E2EFDA", end_color="E2EFDA")))
-    cov.freeze_panes = "A4"
-    autosize(cov, {"A": 30, "B": 22, "C": 20, "D": 14, "E": 20, "F": 16, "G": 22, "H": 18, "I": 26, "J": 14})
-    r_note = ln + 1
-    _note(cov, r_note, "Source du catalogue : « Catalogue du labo » si un fichier du labo est déposé dans "
-                       "data/catalogues/ (nom du fichier contenant le génériqueur, ex. catalogue_BIOGARAN.xlsx), "
-                       "sinon déduit de la BDPM (marque ou abréviation dans la dénomination, ex. BGR = Biogaran ; "
-                       "à défaut titulaire de l'AMM ou société du groupe). Contrôle sur vos achats : part du CA "
-                       "acheté chez ce labo que la source reconnaît à son catalogue sans s'appuyer sur vos "
-                       "factures ; les produits achetés sont de toute façon ajoutés au catalogue.", 40, ncols=10)
-    cov.page_setup.orientation = "landscape"
-    cov.page_setup.fitToWidth = 1
-    cov.page_setup.fitToHeight = 0
-    cov.sheet_properties.pageSetUpPr.fitToPage = True
-
-
-NB_EXCLUSIONS_PAR_LABO = 15
-PART_MINIMALE_LABO_1 = 0.85
-
-
-def build_sheets_optimisation(wb, all_rows, n_detail, bdpm, genericqueurs, data_dir="data"):
-    """Onglets « Optimisation catalogue » (paramètres, exclusions, synthèse)
-    et « Optimisation détail » (un groupe générique par ligne) : répartition
-    théorique des génériques achetés entre 3 génériqueurs selon leurs
-    catalogues, leurs remises promises et leurs exclusions (meilleur taux
-    effectif, priorité labo 1 > 2 > 3 à égalité), comparée à la remise
-    actuelle (facturée + remontées théoriques RDP Biogaran et Teva)."""
+def build_sheet_hybrides(wb, all_rows, n_detail):
     from openpyxl.worksheet.datavalidation import DataValidation
 
-    NR, REP = NON_REMBOURSE, "Générique (répertoire)"
-    labos = generiqueurs_catalogue(genericqueurs)
-    besoins = [r for r in all_rows if r.get("est_genericqueur") and r.get("type_medicament") == REP
-               and r.get("remboursement") != NR and r.get("groupe_code")]
-    if not besoins or "Listes" not in wb.sheetnames:
-        return
-    fichiers = charger_catalogues_fichiers(data_dir, labos)
-    catalogue = catalogues_generiqueurs(bdpm, all_rows, labos, fichiers)
-    fiabilite = controle_catalogues(catalogues_generiqueurs(bdpm, all_rows, labos, fichiers, inclure_achats=False),
-                                    all_rows, labos)
-    sources = {l: (f"Catalogue du labo ({len(fichiers[l])} CIP)" if l in fichiers else "BDPM (déduit)")
-               for l in labos}
-    ca_groupe, ca_labo, info = defaultdict(float), defaultdict(lambda: defaultdict(float)), {}
-    for r in besoins:
-        g = r["groupe_code"]
-        ca_groupe[g] += r["ca_ppht"] or 0
-        ca_labo[g][r["genericqueur"]] += r["ca_ppht"] or 0
-        libs = info.setdefault(g, {"molecule": r.get("molecule", ""), "dosage": r.get("dosage", ""),
-                                   "libelles": defaultdict(float)})["libelles"]
-        libs[r.get("libelle") or ""] += r["ca_ppht"] or 0
-    groupes = sorted(ca_groupe, key=lambda g: -ca_groupe[g])
+    hyb = [r for r in all_rows if r.get("groupe_hybride") and r.get("hybride_role") in ("R", "H")]
+    groupes = sorted({r["groupe_hybride"] for r in hyb}, key=_sans_accents_maj)
+    labos = sorted({r["genericqueur"] for r in hyb
+                    if r["hybride_role"] == "H" and r.get("est_genericqueur") and r.get("genericqueur")})
+    mois_par_annee = defaultdict(set)
+    for r in all_rows:
+        a = annee_de(r.get("periode"))
+        if a:
+            mois_par_annee[a].add(r["periode"])
+    annees = sorted(mois_par_annee)
+    n_lab = sum(1 for _ in wb["Listes"].iter_rows(min_col=10, max_col=10, min_row=2, values_only=True) if _[0])
 
-    li = wb["Listes"]
-    fin_mol = max(2, sum(1 for c in li["A"] if c.value) )
-    fin_an = max(2, sum(1 for c in li["E"] if c.value))
-    fin_dos = sum(1 for c in li["G"] if c.value) + 1
-    # Liste des génériqueurs pour les menus (colonne S de Listes)
-    li["S1"] = "Génériqueurs (catalogue)"
-    for i, l in enumerate(labos, start=2):
-        li.cell(row=i, column=19, value=l)
-    fin_labos = max(2, len(labos) + 1)
-
-    # Catalogues : une ligne par groupe (même ordre que l'onglet détail), une colonne par génériqueur
-    cat = wb.create_sheet("Catalogues")
-    cat["A1"] = "Code groupe"
-    for j, l in enumerate(labos, start=2):
-        cat.cell(row=1, column=j, value=l)
-    for i, g in enumerate(groupes, start=2):
-        cat.cell(row=i, column=1, value=g)
-        for j, l in enumerate(labos, start=2):
-            if l in catalogue.get(g, ()):
-                cat.cell(row=i, column=j, value="x")
-    der_col = get_column_letter(len(labos) + 1)
-    cat.sheet_state = "hidden"
-
-    O = "'Optimisation catalogue'"
-    DT = "'Optimisation détail'"
-    cov = wb.create_sheet("Couverture catalogues")
-    ws = wb.create_sheet("Optimisation catalogue")
-    dt = wb.create_sheet("Optimisation détail")
+    ws = wb.create_sheet("Hybrides")
     ws.sheet_view.showGridLines = False
-    n1, nl = 5, 4 + len(groupes)          # lignes de données de l'onglet détail
-    rgd = lambda c: f"{DT}!${c}${n1}:${c}${nl}"
+    ws["A1"] = "Hybrides : liste, CA et remise remontée"
+    ws["A1"].font = TITLE_FONT
+    ws["A2"] = ("Hybrides = spécialités du registre ANSM des groupes hybrides (rôle H) ; référence = princeps du "
+                "groupe (rôle R). Tous canaux, remboursés ou non. Cellules jaunes à saisir.")
+    ws["A2"].font = SUBTITLE_FONT
+
     D = "'Détail lignes'"
     rg = lambda c: f"{D}!${c}$2:${c}${n_detail}"
-    CA, RMS, LAB, TYP, REM, EXB, ANN, PAL, GRP = (rg(c) for c in ("L", "N", "D", "F", "H", "S", "Z", "W", "AB"))
+    LAB, CA, RMS, ROLE, ANN, GRP = (rg(c) for c in ("D", "L", "N", "Q", "Z", "AB"))
+    AN = "$N$5"
 
-    # Cellules des paramètres
-    LABS = ("$B$7", "$F$7", "$J$7")
-    TAUX = ("$B$8", "$F$8", "$J$8")
-    ANNEE, MOIS, SEUIL, CRIT_AN = "$B$11", "$F$11", "$J$11", "$N$11"
+    # ----- Disposition -------------------------------------------------------
+    rl = 13                              # liste des groupes hybrides
+    gt = rl + 3                          # total au-dessus de la liste
+    g1 = gt + 1
+    gn = g1 + max(1, len(groupes)) - 1
+    rb = gn + 3                          # par laboratoire
+    b1 = rb + 2
 
-    ws["A1"] = "Optimisation de catalogue — répartition entre 3 génériqueurs"
-    ws["A1"].font = TITLE_FONT
-    ws["A2"] = ("Base : génériques du répertoire, remboursables, achetés sur l'année choisie (tous génériqueurs, "
-                "tous canaux). Chaque groupe générique est attribué au labo qui offre le meilleur taux effectif "
-                "(remise promise ou taux réduit d'exclusion), s'il a le produit à son catalogue ; à égalité, "
-                "priorité labo 1 > 2 > 3. Produits absents des 3 catalogues : conditions actuelles conservées.")
-    ws["A2"].font = SUBTITLE_FONT
-    ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
-    ws.merge_cells("A2:L2")
-    ws.row_dimensions[2].height = 38
+    # ----- Paramètres ----------------------------------------------------------
+    _titre_section(ws, 4, "PARAMÈTRES", 13)
+    _cellule(ws, "A5", "Génériqueur", font=BOLD_FONT, bordure=False)
+    _cellule(ws, "A6", "Taux convenu sur les hybrides retenus", font=BOLD_FONT, bordure=False)
+    for r_, lib in ((5, "Année analysée"), (6, "Mois couverts par les factures")):
+        ws.merge_cells(f"D{r_}:E{r_}")
+        _cellule(ws, f"D{r_}", lib, font=BOLD_FONT, bordure=False)
+    ws["B5"] = "BIOGARAN" if "BIOGARAN" in labos or not labos else labos[0]
+    _saisie(ws["B5"])
+    _saisie(ws["B6"], PCT1)
+    ws["F5"] = annees[-1] if annees else "Toutes"
+    _saisie(ws["F5"], "0")
+    ws["F6"] = f"=IFERROR(VLOOKUP(F5,Listes!$E$2:$F${len(annees) + 2},2,FALSE),12)"
+    _saisie(ws["F6"], "0")
+    ws["N5"] = '=IF(F5="Toutes","<>",F5)'
+    _note(ws, 7, "Taux convenu = remise totale sur ces lignes, facture comprise, appliqué à tous les groupes "
+                 "retenus (colonne B) sauf taux propre (colonne C). Vide : pas de remontée, seule la remise "
+                 "facturée est retenue.", 26, ncols=13)
 
-    # ----- Paramètres --------------------------------------------------------
-    _titre_section(ws, 4, "PARAMÈTRES", 12)
-    for k, (c1, c2) in enumerate((("A", "D"), ("E", "H"), ("I", "L"))):
-        col1 = ws[f"{c1}6"].column
-        ws.merge_cells(f"{c1}6:{c2}6")
-        t = ws[f"{c1}6"]
-        t.value = ["Labo 1 — conditions principales", "Labo 2", "Labo 3"][k]
-        t.font = Font(name=FONT_NAME, size=10, bold=True, color="FFFFFF")
-        t.alignment = Alignment(horizontal="center")
-        for c in range(col1, col1 + 4):
-            ws.cell(row=6, column=c).fill = PatternFill("solid", start_color="2E5395", end_color="2E5395")
-        lab_cell, taux_cell = get_column_letter(col1 + 1), get_column_letter(col1 + 1)
-        _cellule(ws, f"{c1}7", "Génériqueur", font=BOLD_FONT, bordure=False)
-        ws.merge_cells(f"{lab_cell}7:{c2}7")
-        ws[f"{lab_cell}7"] = f"='Couverture catalogues'!$B${COUV_SUGGESTION + k}"   # trio suggéré par défaut
-        _saisie(ws[f"{lab_cell}7"])
-        _cellule(ws, f"{c1}8", "Remise promise", font=BOLD_FONT, bordure=False)
-        ws[f"{taux_cell}8"] = PLAFOND_REMISE_GENERIQUES if k == 0 else None
-        _saisie(ws[f"{taux_cell}8"], PCT1)
-        ws[f"{taux_cell}8"].font = Font(name=FONT_NAME, size=12, bold=True, color="1F4E9E")
-        _cellule(ws, f"{c1}9", "Catalogue : part du besoin couverte", font=NORMAL_FONT, bordure=False)
-        _cellule(ws, f"{lab_cell}9",
-                 f'=IFERROR(SUMIFS({rgd("F")},{rgd("HIJ"[k])},"<>absent")/SUM({rgd("F")}),0)', PCT1)
-    _cellule(ws, "A11", "Année analysée", font=BOLD_FONT, bordure=False)
-    li_an = max(int(c.value) for c in li["E"] if isinstance(c.value, int)) if any(
-        isinstance(c.value, int) for c in li["E"]) else "Toutes"
-    ws["B11"] = li_an
-    _saisie(ws["B11"], "0")
-    _cellule(ws, "E11", "Mois couverts", font=BOLD_FONT, bordure=False)
-    ws["F11"] = f"=IFERROR(VLOOKUP(B11,Listes!$E$2:$F${fin_an},2,FALSE),12)"
-    _saisie(ws["F11"], "0")
-    _cellule(ws, "I11", "Part minimale visée labo 1", font=BOLD_FONT, bordure=False)
-    ws["J11"] = PART_MINIMALE_LABO_1
-    _saisie(ws["J11"], PCT1)
-    ws["N11"] = '=IF(B11="Toutes","<>",B11)'
-    _note(ws, 12, "Génériqueurs : par défaut le trio suggéré par l'onglet Couverture catalogues, à remplacer "
-                  "par vos choix. Remise promise : taux global promis (facture + remontées) ; labos 2 et 3 à "
-                  "renseigner. Part minimale labo 1 : simple indicateur, la répartition n'est pas contrainte.",
-          26, ncols=12)
-
-    # ----- Synthèse ----------------------------------------------------------
-    R_REF = 21   # tableau de référence (remise actuelle), colonnes I à L
-    _titre_section(ws, 14, "SYNTHÈSE", 12)
-    _kpi(ws, 15, "A", "B", "CA génériques analysé", f"=SUM({rgd('F')})", EUR_FMT, NAVY)
-    _kpi(ws, 15, "C", "D", "Remise actuelle (facturée + remontées)", f"=$L${R_REF + 4}", EUR_FMT, NAVY)
-    _kpi(ws, 15, "E", "F", "Remise simulée", f"=SUM({rgd('M')})", EUR_FMT, "1F6F43")
-    _kpi(ws, 15, "G", "H", "Écart (€)", "=E16-C16", IMPACT_FMT, NAVY)
-    _kpi(ws, 15, "I", "J", "Écart (% de la remise actuelle)", "=IFERROR(G16/C16,0)", IMPACT_PCT, NAVY)
-    _kpi(ws, 15, "K", "L", "Part du labo 1", f"=IFERROR(B{R_REF}/A16,0)", PCT1, NAVY)
-    ws.conditional_formatting.add("K16", FormulaRule(formula=[f"K16<{SEUIL}"], font=Font(color=ROUGE, bold=True)))
-    ws.conditional_formatting.add("K16", FormulaRule(formula=[f"K16>={SEUIL}"], font=Font(color="1F6F43", bold=True)))
-    _cellule(ws, "A17", "Écart ramené sur 12 mois (€)", font=BOLD_FONT, bordure=False)
-    _cellule(ws, "C17", f"=IFERROR(G16*12/{MOIS},0)", IMPACT_FMT, BOLD_FONT)
-
-    # ----- Répartition simulée + référence actuelle --------------------------
-    _titre_section(ws, R_REF - 2, "RÉPARTITION SIMULÉE ET REMISE ACTUELLE", 12)
-    _entetes(ws, R_REF - 1, ["Génériqueur", "CA attribué (€)", "Part du CA", "Taux moyen", "Remise simulée (€)"],
-             hauteur=30)
-    for k in range(3):
-        r = R_REF + k
-        _cellule(ws, f"A{r}", f'=IF({LABS[k]}="","Labo {k + 1} (non renseigné)",{LABS[k]})', font=BOLD_FONT)
-        _cellule(ws, f"B{r}", f'=IF({LABS[k]}="",0,SUMIFS({rgd("F")},{rgd("K")},{LABS[k]}))', EUR_FMT)
-        _cellule(ws, f"C{r}", f"=IFERROR(B{r}/$A$16,0)", PCT1)
-        _cellule(ws, f"D{r}", f"=IFERROR(E{r}/B{r},0)", PCT1)
-        _cellule(ws, f"E{r}", f'=IF({LABS[k]}="",0,SUMIFS({rgd("M")},{rgd("K")},{LABS[k]}))', EUR_FMT)
-    r = R_REF + 3
-    _cellule(ws, f"A{r}", "Non couvert (conditions actuelles)")
-    _cellule(ws, f"B{r}", f'=SUMIFS({rgd("F")},{rgd("K")},"Non couvert")', EUR_FMT)
-    _cellule(ws, f"C{r}", f"=IFERROR(B{r}/$A$16,0)", PCT1)
-    _cellule(ws, f"D{r}", f"=IFERROR(E{r}/B{r},0)", PCT1)
-    _cellule(ws, f"E{r}", f'=SUMIFS({rgd("M")},{rgd("K")},"Non couvert")', EUR_FMT)
-    r = R_REF + 4
-    _cellule(ws, f"A{r}", "TOTAL", font=BOLD_FONT, fill=GREY_LIGHT)
-    for c, fmt in (("B", EUR_FMT), ("C", PCT1), ("E", EUR_FMT)):
-        _cellule(ws, f"{c}{r}", f"=SUM({c}{R_REF}:{c}{R_REF + 3})", fmt, BOLD_FONT, GREY_LIGHT)
-    _cellule(ws, f"D{r}", f"=IFERROR(E{r}/B{r},0)", PCT1, BOLD_FONT, GREY_LIGHT)
-
-    # Référence actuelle (colonnes G à L)
-    ws.merge_cells(f"G{R_REF - 1}:K{R_REF - 1}")
-    _cellule(ws, f"G{R_REF - 1}", "Remise actuelle sur ces produits")
-    _cellule(ws, f"L{R_REF - 1}", "Montant (€)")
-    style_header_row(ws, R_REF - 1, 6, col_start=7)
-    bio = (f'{LAB},"BIOGARAN",{TYP},"{REP}",{REM},"<>{NR}",{EXB},"{EXCL_NON}",{ANN},{CRIT_AN}')
-    teva = "+".join(
-        f'MAX(0,SUMIFS({CA},{PAL},"{lbl}",{ANN},{CRIT_AN})*{c}-SUMIFS({RMS},{PAL},"{lbl}",{ANN},{CRIT_AN}))'
-        for lbl, c in ((f"{p:g} %".replace(".", ","), c) for p, c in TEVA_TAUX_CIBLE.items()))
-    refs = [
-        ("Remise facturée", f"=SUM({rgd('G')})"),
-        ("Remontée RDP Biogaran théorique (plafond 40 %)",
-         f"=MAX(0,SUMIFS({CA},{bio})*{PLAFOND_REMISE_GENERIQUES}-SUMIFS({RMS},{bio}))"),
-        ("Rattrapage Teva théorique", f"={teva}"),
+    # ----- Synthèse ------------------------------------------------------------
+    _titre_section(ws, 9, "SYNTHÈSE", 13)
+    kpis = [
+        ("A", "A", "CA hybrides, tous laboratoires", f"=D{gt}+J{gt}", EUR_FMT, NAVY),
+        ("B", "C", "dont génériqueur choisi", f"=D{gt}", EUR_FMT, NAVY),
+        ("D", "E", "Part du génériqueur", f"=K{gt}", PCT1, NAVY),
+        ("F", "G", "Complément à percevoir (€)", f"=I{gt}", EUR_FMT, "1F6F43"),
+        ("H", "I", "Remise si tous les hybrides retenus chez le génériqueur", f"=M{gt}", EUR_FMT, "1F6F43"),
     ]
-    for i, (lib, f) in enumerate(refs):
-        r = R_REF + i
-        ws.merge_cells(f"G{r}:K{r}")
-        _cellule(ws, f"G{r}", lib)
-        _cellule(ws, f"L{r}", f, EUR_FMT)
-    ws.merge_cells(f"G{R_REF + 4}:K{R_REF + 4}")
-    _cellule(ws, f"G{R_REF + 4}", "TOTAL remise actuelle", font=BOLD_FONT, fill=GREY_LIGHT)
-    _cellule(ws, f"L{R_REF + 4}", f"=SUM(L{R_REF}:L{R_REF + 2})", EUR_FMT, BOLD_FONT, GREY_LIGHT)
-    _note(ws, R_REF + 5, "Remontées : calculs théoriques de l'outil (onglets Assiette remise Biogaran et "
-                         "Rattrapage Teva), pas les avoirs reçus. Changer de génériqueur suppose un prix d'achat "
-                         "identique pour un même groupe générique.", 26, ncols=12)
+    for c1, c2, lib, f, fmt, couleur in kpis:
+        if c1 != c2:
+            ws.merge_cells(f"{c1}10:{c2}10")
+            ws.merge_cells(f"{c1}11:{c2}11")
+        t = ws[f"{c1}10"]
+        t.value = lib
+        t.font = Font(name=FONT_NAME, size=9, bold=True, color="FFFFFF")
+        t.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        v = ws[f"{c1}11"]
+        v.value, v.number_format = f, fmt
+        v.font = Font(name=FONT_NAME, size=15, bold=True, color=couleur)
+        v.alignment = Alignment(horizontal="center", vertical="center")
+        for col in range(ord(c1) - 64, ord(c2) - 63):
+            ws.cell(row=10, column=col).fill = PatternFill("solid", start_color=couleur, end_color=couleur)
+            ws.cell(row=11, column=col).fill = PatternFill("solid", start_color="F4F6FA", end_color="F4F6FA")
+            ws.cell(row=10, column=col).border = THIN_BORDER
+            ws.cell(row=11, column=col).border = THIN_BORDER
+    ws.row_dimensions[10].height = 30
+    ws.row_dimensions[11].height = 34
 
-    # ----- Exclusions par labo ------------------------------------------------
-    R_EX = R_REF + 7
-    _titre_section(ws, R_EX, "EXCLUSIONS PAR LABO", 12)
-    _note(ws, R_EX + 1, "Molécule : taper les premières lettres puis choisir dans la liste. Dosage : « Tous "
-                        "dosages » par défaut, modifiable. Taux de remontée : vide = 0 % (exclusion totale), sinon "
-                        "le taux réduit consenti par ce labo sur cette molécule.", 26, ncols=12)
-    hx = R_EX + 2
-    for k, c1 in enumerate(("A", "E", "I")):
-        col1 = ws[f"{c1}{hx}"].column
-        ws.merge_cells(start_row=hx, start_column=col1, end_row=hx, end_column=col1 + 3)
-        t = ws.cell(row=hx, column=col1, value=f'="Labo {k + 1} : "&{LABS[k]}')
-        t.font = Font(name=FONT_NAME, size=10, bold=True, color="FFFFFF")
-        t.alignment = Alignment(horizontal="center")
-        for c in range(col1, col1 + 4):
-            ws.cell(row=hx, column=c).fill = PatternFill("solid", start_color="2E5395", end_color="2E5395")
-        for j, h in enumerate(["Molécule", "Dosage", "Taux de remontée", "CA concerné (€)"]):
-            ws.cell(row=hx + 1, column=col1 + j, value=h)
-    style_header_row(ws, hx + 1, 12)
-    ws.row_dimensions[hx + 1].height = 30
-    e1 = hx + 2
-    en = e1 + NB_EXCLUSIONS_PAR_LABO - 1
-    dv_mol = DataValidation(type="list", formula1=f"=Listes!$A$2:$A${fin_mol}", allow_blank=True,
-                            showErrorMessage=False)
+    # ----- Liste des groupes hybrides -----------------------------------------------
+    _titre_section(ws, rl, "GROUPES HYBRIDES ACHETÉS (un groupe = une substance, un dosage, une forme)", 13)
+    _note(ws, rl + 1, "Retenu : « Oui » si le groupe fait partie de la liste remontée par le génériqueur, "
+                      "« Non » sinon. Le détail des lignes de facture se filtre dans 'Détail lignes' sur la "
+                      "colonne AB « Groupe hybride ».", 26, ncols=13)
+    _entetes(ws, rl + 2, ["Groupe hybride (libellé ANSM)", "Retenu dans la liste", "Taux propre (vide = taux général)",
+                          "CA hybrides du génériqueur (€)", "Remise facturée (€)", "Taux facturé",
+                          "Taux applicable", "Remise attendue (€)", "Complément à percevoir (€)",
+                          "CA hybrides autres labos (€)", "Part du génériqueur", "CA référence / princeps (€)",
+                          "Remise si tout chez le génériqueur (€)"], hauteur=48)
+    for i, g in enumerate(groupes):
+        r_ = g1 + i
+        _cellule(ws, f"A{r_}", g, align=Alignment(wrap_text=True, vertical="top"))
+        ws[f"B{r_}"] = "Oui"
+        _saisie(ws[f"B{r_}"])
+        ws[f"B{r_}"].alignment = Alignment(horizontal="center")
+        _saisie(ws[f"C{r_}"], PCT1)
+        crit = f'{GRP},$A{r_},{ANN},{AN}'
+        _cellule(ws, f"D{r_}", f'=SUMIFS({CA},{crit},{ROLE},"H",{LAB},$B$5)', ZERO_TIRET, BOLD_FONT)
+        _cellule(ws, f"E{r_}", f'=SUMIFS({RMS},{crit},{ROLE},"H",{LAB},$B$5)', ZERO_TIRET)
+        _cellule(ws, f"F{r_}", f'=IFERROR(E{r_}/D{r_},"")', PCT1)
+        _cellule(ws, f"G{r_}", f'=IF(B{r_}<>"Oui","",IF(C{r_}<>"",C{r_},IF($B$6="","",$B$6)))', PCT1)
+        _cellule(ws, f"H{r_}", f'=IF(G{r_}="",E{r_},D{r_}*G{r_})', ZERO_TIRET)
+        _cellule(ws, f"I{r_}", f"=MAX(0,H{r_}-E{r_})", ZERO_TIRET)
+        _cellule(ws, f"J{r_}", f'=SUMIFS({CA},{crit},{ROLE},"H")-D{r_}', ZERO_TIRET)
+        _cellule(ws, f"K{r_}", f'=IFERROR(D{r_}/(D{r_}+J{r_}),"")', PCT1)
+        _cellule(ws, f"L{r_}", f'=SUMIFS({CA},{crit},{ROLE},"R")', ZERO_TIRET)
+        _cellule(ws, f"M{r_}", f'=IF(G{r_}="",0,(D{r_}+J{r_})*G{r_})', ZERO_TIRET)
+    if not groupes:
+        _cellule(ws, f"A{g1}", "Aucun hybride dans les factures analysées")
+    ws.cell(row=gt, column=1, value="TOTAL")
+    for c in "DEHIJLM":
+        ws[f"{c}{gt}"] = f"=SUM({c}{g1}:{c}{gn})"
+    ws[f"F{gt}"] = f'=IFERROR(E{gt}/D{gt},"")'
+    ws[f"K{gt}"] = f'=IFERROR(D{gt}/(D{gt}+J{gt}),"")'
+    for c in range(1, 14):
+        cell = ws.cell(row=gt, column=c)
+        cell.font, cell.fill, cell.border = BOLD_FONT, TOTAL_FILL, THIN_BORDER
+        cell.number_format = PCT1 if c in (6, 11) else EUR_FMT
+
+    # ----- Par laboratoire -------------------------------------------------------
+    _titre_section(ws, rb, "HYBRIDES PAR LABORATOIRE (rôle H, année choisie)", 13)
+    _entetes(ws, rb + 1, ["Laboratoire", "CA hybrides (€)", "Remise facturée (€)", "Taux facturé",
+                          "Part du CA hybrides", "dont groupes retenus (€)"], hauteur=32)
+    retenus = f'($B${g1}:$B${gn}="Oui")'
+    lignes_lab = labos + ["Autres fournisseurs (hors génériqueurs)"]
+    bt = b1 + len(lignes_lab)
+    for i, lab in enumerate(lignes_lab):
+        r_ = b1 + i
+        _cellule(ws, f"A{r_}", lab, font=BOLD_FONT if lab == "BIOGARAN" else NORMAL_FONT)
+        if i < len(labos):
+            c_lab = f'{LAB},$A{r_},{ROLE},"H",{ANN},{AN}'
+            _cellule(ws, f"B{r_}", f"=SUMIFS({CA},{c_lab})", ZERO_TIRET)
+            _cellule(ws, f"C{r_}", f"=SUMIFS({RMS},{c_lab})", ZERO_TIRET)
+            _cellule(ws, f"F{r_}", f"=SUMPRODUCT(SUMIFS({CA},{c_lab},{GRP},$A${g1}:$A${gn})*{retenus})",
+                     ZERO_TIRET)
+        else:   # lignes sans génériqueur identifié : total moins les labos
+            tous = f'{ROLE},"H",{ANN},{AN}'
+            for c, src in (("B", CA), ("C", RMS)):
+                somme = f"-SUM({c}{b1}:{c}{r_ - 1})" if labos else ""
+                _cellule(ws, f"{c}{r_}", f"=SUMIFS({src},{tous}){somme}", ZERO_TIRET)
+            somme = f"-SUM(F{b1}:F{r_ - 1})" if labos else ""
+            _cellule(ws, f"F{r_}", f"=SUMPRODUCT(SUMIFS({CA},{tous},{GRP},$A${g1}:$A${gn})*{retenus}){somme}",
+                     ZERO_TIRET)
+        _cellule(ws, f"D{r_}", f'=IFERROR(C{r_}/B{r_},"")', PCT1)
+        _cellule(ws, f"E{r_}", f'=IFERROR(B{r_}/B${bt},"")', PCT1)
+    ws.cell(row=bt, column=1, value="TOTAL")
+    for c in "BCF":
+        ws[f"{c}{bt}"] = f"=SUM({c}{b1}:{c}{bt - 1})"
+    ws[f"D{bt}"] = f'=IFERROR(C{bt}/B{bt},"")'
+    ws[f"E{bt}"] = f'=IFERROR(B{bt}/B{bt},"")'
+    for c in range(1, 7):
+        cell = ws.cell(row=bt, column=c)
+        cell.font, cell.fill, cell.border = BOLD_FONT, TOTAL_FILL, THIN_BORDER
+        cell.number_format = PCT1 if c in (4, 5) else EUR_FMT
+
+    # ----- Validations et mise en page ---------------------------------------------
+    dv_lab = DataValidation(type="list", formula1=f"=Listes!$J$2:$J${max(2, n_lab + 1)}", allow_blank=False)
+    dv_lab.add("B5")
+    dv_an = DataValidation(type="list", formula1=f"=Listes!$E$2:$E${len(annees) + 2}", allow_blank=False)
+    dv_an.add("F5")
+    dv_oui = DataValidation(type="list", formula1='"Oui,Non"', allow_blank=True)
+    dv_oui.add(f"B{g1}:B{gn}")
     dv_pct = DataValidation(type="decimal", operator="between", formula1="0", formula2="1", allow_blank=True,
                             error="Saisir un pourcentage entre 0 % et 100 %.", errorTitle="Taux")
-    for k, c1 in enumerate(("A", "E", "I")):
-        col1 = ws[f"{c1}{e1}"].column
-        cm, cd, ct, cc = (get_column_letter(col1 + j) for j in range(4))
-        cle, taux = get_column_letter(14 + k), get_column_letter(17 + k)   # N/O/P et Q/R/S (masquées)
-        for r in range(e1, en + 1):
-            _saisie(ws[f"{cm}{r}"], "@")
-            ws[f"{cd}{r}"] = TOUS_DOSAGES
-            _saisie(ws[f"{cd}{r}"], "@")
-            _saisie(ws[f"{ct}{r}"], PCT1)
-            _cellule(ws, f"{cc}{r}", (f'=IF({cm}{r}="","",IF(OR({cd}{r}="",{cd}{r}="{TOUS_DOSAGES}"),'
-                                      f'SUMIFS({rgd("F")},{rgd("B")},{cm}{r}),'
-                                      f'SUMIFS({rgd("F")},{rgd("B")},{cm}{r},{rgd("C")},{cd}{r})))'), EUR_FMT)
-            ws[f"{cle}{r}"] = (f'=IF({cm}{r}="","",{cm}{r}&"|"&IF(OR({cd}{r}="",{cd}{r}="{TOUS_DOSAGES}"),'
-                               f'"{TOUS_DOSAGES}",{cd}{r}))')
-            ws[f"{taux}{r}"] = f'=IF({cm}{r}="","",N({ct}{r}))'
-            dv_dos = DataValidation(
-                type="list", allow_blank=True, showErrorMessage=False,
-                formula1=(f"OFFSET(Listes!$H$1,MATCH(${cm}{r},Listes!$G$1:$G${fin_dos},0)-1,0,"
-                          f"MAX(1,COUNTIF(Listes!$G$1:$G${fin_dos},${cm}{r})),1)"))
-            dv_dos.add(f"{cd}{r}")
-            ws.add_data_validation(dv_dos)
-        dv_mol.add(f"{cm}{e1}:{cm}{en}")
-        dv_pct.add(f"{ct}{e1}:{ct}{en}")
-    dv_pct.add("B8")
-    dv_pct.add("F8")
-    dv_pct.add("J8")
-    dv_pct.add("J11")
-    dv_lab = DataValidation(type="list", formula1=f"=Listes!$S$2:$S${fin_labos}", allow_blank=True)
-    for c in LABS:
-        dv_lab.add(c.replace("$", ""))
-    dv_an = DataValidation(type="list", formula1=f"=Listes!$E$2:$E${fin_an}", allow_blank=False)
-    dv_an.add("B11")
-    for dv in (dv_mol, dv_pct, dv_lab, dv_an):
+    dv_pct.add("B6")
+    dv_pct.add(f"C{g1}:C{gn}")
+    for dv in (dv_lab, dv_an, dv_oui, dv_pct):
         ws.add_data_validation(dv)
-    for c in "NOPQRS":
-        ws.column_dimensions[c].hidden = True
-    autosize(ws, {"A": 30, "B": 14, "C": 11, "D": 14, "E": 30, "F": 14, "G": 11, "H": 14,
-                  "I": 30, "J": 14, "K": 11, "L": 15})
+    autosize(ws, {"A": 60, "B": 13, "C": 14, "D": 15, "E": 14, "F": 11, "G": 11, "H": 14, "I": 14,
+                  "J": 15, "K": 12, "L": 15, "M": 16})
+    ws.column_dimensions["N"].hidden = True
     ws.page_setup.orientation = "landscape"
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
-
-    # ----- Onglet détail -------------------------------------------------------
-    dt["A1"] = "Optimisation de catalogue — détail par groupe générique"
-    dt["A1"].font = TITLE_FONT
-    dt["A2"] = ("Une ligne par groupe générique acheté (molécule, dosage, forme). Taux « absent » = le labo n'a "
-                "pas ce groupe à son catalogue (BDPM : marque ou titulaire, présentations commercialisées ; ou "
-                "achat constaté). Fond orange = labo retenu différent du labo principal actuel.")
-    dt["A2"].font = SUBTITLE_FONT
-    hd = n1 - 1
-    titres = ["Code groupe", "Molécule", "Dosage", "Produit le plus acheté", "Labo principal actuel",
-              "CA acheté (€)", "Remise facturée (€)", None, None, None, "Labo retenu", "Taux retenu",
-              "Remise simulée (€)", "Écart vs facturé (€)"]
-    for i, h in enumerate(titres, start=1):
-        if h:
-            dt.cell(row=hd, column=i, value=h)
-    for k, c in enumerate("HIJ"):
-        dt[f"{c}{hd}"] = f'="Taux "&IF({O}!{LABS[k]}="","labo {k + 1}",{O}!{LABS[k]})'
-    style_header_row(dt, hd, len(titres))
-    for i in range(1, len(titres) + 1):
-        dt.cell(row=hd, column=i).alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    dt.row_dimensions[hd].height = 32
-    cles = {k: f"{O}!${get_column_letter(14 + k)}${e1}:${get_column_letter(14 + k)}${en}" for k in range(3)}
-    tx_ex = {k: f"{O}!${get_column_letter(17 + k)}${e1}:${get_column_letter(17 + k)}${en}" for k in range(3)}
-    for i, g in enumerate(groupes):
-        r = n1 + i
-        inf = info[g]
-        libs = inf["libelles"]
-        labo_actuel = max(ca_labo[g], key=ca_labo[g].get)
-        dt.cell(row=r, column=1, value=g)
-        dt.cell(row=r, column=2, value=inf["molecule"])
-        dt.cell(row=r, column=3, value=inf["dosage"])
-        dt.cell(row=r, column=4, value=max(libs, key=libs.get))
-        dt.cell(row=r, column=5, value=labo_actuel)
-        crit = f'{GRP},$A{r},{LAB},"<>",{TYP},"{REP}",{REM},"<>{NR}",{ANN},{O}!{CRIT_AN}'
-        dt.cell(row=r, column=6, value=f"=SUMIFS({CA},{crit})")
-        dt.cell(row=r, column=7, value=f"=SUMIFS({RMS},{crit})")
-        for k, c in enumerate("HIJ"):
-            dispo = f'IFERROR(INDEX(Catalogues!$B{i + 2}:${der_col}{i + 2},MATCH({O}!{LABS[k]},Catalogues!$B$1:${der_col}$1,0)),"")'
-            dt[f"{c}{r}"] = (f'=IF({dispo}<>"x","absent",IFERROR(INDEX({tx_ex[k]},MATCH($B{r}&"|"&$C{r},{cles[k]},0)),'
-                             f'IFERROR(INDEX({tx_ex[k]},MATCH($B{r}&"|{TOUS_DOSAGES}",{cles[k]},0)),N({O}!{TAUX[k]}))))')
-        dt[f"K{r}"] = (f'=IF(COUNT(H{r}:J{r})=0,"Non couvert",IF(H{r}=MAX(H{r}:J{r}),{O}!{LABS[0]},'
-                       f'IF(I{r}=MAX(H{r}:J{r}),{O}!{LABS[1]},{O}!{LABS[2]})))')
-        dt[f"L{r}"] = f'=IF(K{r}="Non couvert","",MAX(H{r}:J{r}))'
-        dt[f"M{r}"] = f'=IF(K{r}="Non couvert",G{r},F{r}*L{r})'
-        dt[f"N{r}"] = f"=M{r}-G{r}"
-        for c in range(1, 15):
-            dt.cell(row=r, column=c).font = NORMAL_FONT
-            dt.cell(row=r, column=c).border = THIN_BORDER
-        for c in "FGM":
-            dt[f"{c}{r}"].number_format = EUR_FMT
-        dt[f"N{r}"].number_format = IMPACT_FMT
-        for c in "HIJL":
-            dt[f"{c}{r}"].number_format = PCT1
-            dt[f"{c}{r}"].alignment = Alignment(horizontal="center")
-    dt.conditional_formatting.add(f"K{n1}:K{nl}", FormulaRule(
-        formula=[f'AND($K{n1}<>"Non couvert",$K{n1}<>$E{n1})'],
-        fill=PatternFill("solid", start_color="FCE4D6", end_color="FCE4D6")))
-    dt.conditional_formatting.add(f"H{n1}:J{nl}", FormulaRule(
-        formula=[f'H{n1}="absent"'], font=Font(color="A6A6A6", italic=True)))
-    dt.auto_filter.ref = f"A{hd}:N{nl}"
-    dt.freeze_panes = f"C{n1}"
-    autosize(dt, {"A": 9, "B": 28, "C": 14, "D": 32, "E": 18, "F": 13, "G": 13, "H": 12, "I": 12, "J": 12,
-                  "K": 18, "L": 10, "M": 14, "N": 14})
-
-    # ----- Onglet « Couverture catalogues » -----------------------------------
-    _remplir_couverture(cov, labos, len(groupes), der_col, n1, nl, sources, fiabilite)
+    return ws
 
 
 def build_report(pdf_paths, data_dir, out_path, biogaran_direct_pdfs=None, alliance_pdfs=None,
@@ -4079,8 +3504,8 @@ def build_report(pdf_paths, data_dir, out_path, biogaran_direct_pdfs=None, allia
         build_sheet_assiette_remise(wb, all_rows, n_detail)
         build_sheet_assiette_eg(wb, all_rows, n_detail)
         build_sheet_rattrapage_teva(wb, all_rows, n_detail)
-        build_sheet_simulation_remise(wb, all_rows, n_detail, bdpm)
-        build_sheets_optimisation(wb, all_rows, n_detail, bdpm, genericqueurs, data_dir)
+        build_sheet_simulation_remise(wb, all_rows, n_detail)
+        build_sheet_hybrides(wb, all_rows, n_detail)
         _, n_fuite = build_sheet_fuite(wb, all_rows, catalog_biogaran)
         build_sheet_resume(wb, all_rows, n_fuite)
     else:
