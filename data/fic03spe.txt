@@ -29,15 +29,13 @@
 47	66794561	H	BECLOMETASONE/FORMOTEROL VIATRIS 200/6 microgrammes par dose, solution pour inhalation en flacon pressurisé	           
 42	63386227	H	BECLOMETASONE/FORMOTEROL ZENTIVA 100/6 microgrammes/dose, solution pour inhalation en flacon pressurisé	           
 47	63646148	H	BECLOMETASONE/FORMOTEROL ZENTIVA 200/6 microgrammes/dose, solution pour inhalation en flacon pressurisé	           
-53	65266290	H	BIFONAZOLE GERDA 1%, crème	           
+53	65266290	H	BIFONAZOLE GERDA 1 %, crème	           
 53	65845138	H	BIFONAZOLE SUBSTIPHARM 1 %, crème	           
 54	60607955	H	BIMATOPROST BIOGARAN 0,1 mg/mL, collyre en solution	           
 54	63157965	H	BIMATOPROST MICRO LABS 0,1 mg/mL, collyre en solution	           
 56	60456275	H	BIMATOPROST MICRO LABS 0,3 mg/mL, collyre en solution	           
 54	62931728	H	BIMATOPROST TEVA SANTE 0,1 mg/mL, collyre en solution	           
 57	61558710	H	BIMATOPROST/TIMOLOL EG LABO 0,3 mg/5 mg par mL, collyre en solution en récipient unidose	           
-58	64734188	H	BIMATOPROST/TIMOLOL GENETIC 0,3 mg/5 mg par mL, collyre en solution	           
-57	66867568	H	BIMATOPROST/TIMOLOL GENETIC 0,3 mg/5 mg par mL, collyre en solution en récipient unidose	           
 58	64827703	H	BIMATOPROST/TIMOLOL MICRO LABS 0,3 mg/5 mg par mL, collyre en solution	           
 70	61837560	R	BISEPTINE, solution pour application locale	           
 64	62593867	R	BISEPTINESPRAID, solution pour application cutanée	           
@@ -60,6 +58,7 @@
 65	63273126	H	CICLOPIROX OLAMINE ARROW 1%, crème	           
 66	64330943	H	CICLOPIROX OLAMINE ARROW 1,5 %, shampooing	           
 66	61304893	H	CICLOPIROX OLAMINE BIOGARAN 1,5%, shampooing	           
+65	64727959	H	CICLOPIROX OLAMINE TEVA SANTE 1%, crème	           
 66	66055894	H	CICLOPIROX OLAMINE VENIPHARM 1,5 %, shampooing	           
 66	64613820	H	CICLOPIROX OLAMINE VIATRIS 1,5 %, shampooing	           
 67	65926227	H	CICLOPIROX SUBSTIPHARM 80 mg/g, vernis à ongles médicamenteux	           
@@ -71,6 +70,7 @@
 61	69667569	R	DACRYOSERUM, solution pour lavage ophtalmique en récipient unidose	           
 68	63931033	R	DAIVOBET 50 microgrammes/0,5 mg/g, pommade	           
 81	68250971	H	DEMOLAPE 137 microgrammes/50 microgrammes, suspension pour pulvérisation nasale	CHANGEMENT
+79	69361309	H	DESARENA 0,1 %/2,5 %, gel	           
 73	62186241	R	DESOMEDINE 0,1 %, collyre en solution	           
 62	65059765	H	DIBRINOL 2 mg/mL + 5 mg/mL, collyre en solution	           
 83	60563188	H	DICLOFENAC TEVA SANTE 1 %, gel	           
@@ -87,6 +87,8 @@
 69	62942532	R	GELTIM LP 1 mg/g, gel ophtalmique en récipient unidose	           
 69	64618696	H	GENOPTOL 1 mg/g, gel ophtalmique en récipient unidose	           
 76	66798410	H	GLYCOPYRRONIUM BIOGARAN AXICA 44 microgrammes, poudre pour inhalation en gélule	           
+89	65781956	H	INDACATEROL/GLYCOPYRRONIUM ARROW RS01 INHALER 85 microgrammes/43 microgrammes, poudre pour inhalation en gélule	           
+89	68917977	H	INDACATEROL/GLYCOPYRRONIUM BIOGARAN AXICA 85 microgrammes/43 microgrammes, poudre pour inhalation en gélule	           
 42	60701778	R	INNOVAIR 100/6 microgrammes/dose, solution pour inhalation en flacon pressurisé	           
 47	60241874	R	INNOVAIR 200/6 microgrammes par dose, solution pour inhalation en flacon pressurisé	           
 64	65200454	H	KIDOTI, solution pour application cutanée	           
@@ -129,6 +131,7 @@
 50	68306249	H	PROPIONATE DE FLUTICASONE/SALMETEROL ZENTIVA 500 microgrammes/50 microgrammes/dose, poudre pour inhalation en récipient unidose	           
 85	69528338	H	PULVOSA 55 microgrammes/dose, suspension pour pulvérisation nasale	           
 64	61070515	H	RUTILAU, solution pour application cutanée	           
+88	60007280	R	SAFLUTAN 15 microgrammes/ml, collyre en solution en récipient unidose	           
 66	64391992	R	SEBIPROX 1,5 %, shampooing	           
 76	69941269	R	SEEBRI BREEZHALER 44 microgrammes, poudre pour inhalation en gélule	           
 51	69505268	R	SERETIDE 125 microgrammes/25 microgrammes/dose, suspension pour inhalation en flacon pressurisé avec valve doseuse	           
@@ -140,6 +143,7 @@
 63	64880296	R	SIMBRINZA 10 mg/ml + 2 mg/ml, collyre en suspension	           
 86	62685917	H	SONIXAL 3 mg/1 mg par mL, suspension pour instillation auriculaire	           
 22	60363967	R	SPIRIVA 18 microgrammes, poudre pour inhalation en gélule	           
+88	66973710	H	TAFLUPROST RPH PHARMACEUTICALS 15 microgrammes/mL, collyre solution en récipient unidose	           
 65	64859640	H	TAMOLAC 1 %, crème	           
 70	63582585	H	TELLIMED, solution pour application locale	           
 22	61893609	H	TIOTROPIUM BIOGARAN EOLIP 18 microgrammes, poudre pour inhalation en gélule	           
@@ -149,6 +153,7 @@
 87	65206304	H	TIXOCORTOL H4 PHARMA 1%, suspension nasale	           
 87	60088510	H	TIXOCORTOL LIBERTY PHARMA 1%, suspension nasale	           
 85	68808419	H	TRIAMCINOLONE ACETONIDE SUBSTIPHARM 55 microgrammes/dose, suspension pour pulvérisation nasale	           
+89	62553246	R	ULTIBRO BREEZHALER 85 microgrammes/43 microgrammes, poudre pour inhalation en gélule	           
 64	63728524	H	VALCADINO, solution pour application cutanée	           
 70	69600677	H	VERCOLVERTINE, solution pour application locale	           
 83	63855240	R	VOLTARENE EMULGEL 1 %, gel	           

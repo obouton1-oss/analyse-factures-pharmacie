@@ -30,6 +30,7 @@
 615	46	Voie inhalée	FLUTICASONE (PROPIONATE DE) 250 microgrammes/dose + SALMETEROL (XINAFOATE DE) équivalent à SALMETEROL 25 microgrammes/dose - SERETIDE 250 microgrammes/25 microgrammes/dose, suspension pour inhalation en flacon pressurisé avec valve doseuse
 752	76	Voie inhalée	GLYCOPYRRONIUM (BROMURE DE) équivalent à GLYCOPYRRONIUM 44 microgrammes - SEEBRI BREEZHALER 44 microgrammes, poudre pour inhalation en gélule
 327	73	Voie ophtalmique	HEXAMIDINE (DIISÉTIONATE D') 1 mg/1 mL - DESOMEDINE 0,1 %, collyre en solution
+759	89	Voie inhalée	INDACATEROL (MALEATE D') équivalent à INDACATEROL 85 microgrammes + GLYCOPYRRONIUM (BROMURE DE) équivalent à GLYCOPYRRONIUM 43 microgrammes - ULTIBRO BREEZHALER 85 microgrammes/43 microgrammes, poudre pour inhalation en gélule
 436	77	Voie ophtalmique	LATANOPROST  50 microgrammes/mL +  TIMOLOL (MALÉATE DE) équivalent à TIMOLOL 5 mg/mL - XALACOM 50 microgrammes/mL + 5 mg/mL, collyre en solution
 334	71	Voie ophtalmique	LATANOPROST 50 micrgrammes /1 mL - XALATAN 50 microgrammes/mL, collyre en solution
 167	72	Voie cutanée	MINOXIDIL 50 mg/1g - ALOSTIL 5 %, mousse pour application cutanée en flacon pressurisé
@@ -42,6 +43,7 @@
 643	49	Voie inhalée	PROPIONATE DE FLUTICASONE 250 microgrammes/dose  + SALMETEROL (XINAFOATE DE) 50 microgrammes/dose - SERETIDE DISKUS 250 microgrammes/50 microgrammes/dose, poudre pour inhalation en récipient unidose
 749	44	Voie inhalée	PROPIONATE DE FLUTICASONE 250 microgrammes/dose, suspension pour inhalation en flacon pressurisé - FLIXOTIDE 250 microgrammes/dose, suspension pour inhalation en flacon pressurisé
 643	50	Voie inhalée	PROPIONATE DE FLUTICASONE 500 microgrammes/dose + SALMETEROL (XINAFOATE DE) 50 microgrammes/dose - SERETIDE DISKUS 500 microgrammes/50 microgrammes/dose, poudre pour inhalation en récipient unidose
+758	88	Voie ophtalmique	TAFLUPROST 15 microgrammes/mL - SAFLUTAN 15 microgrammes/ml, collyre en solution en récipient unidose
 157	69	Voie ophtalmique	TIMOLOL (MALEATE DE) équivalent à TIMOLOL 1mg/1g - GELTIM LP 1 mg/g, gel ophtalmique en récipient unidose
 638	22	Voie inhalée	TIOTROPIUM (BROMURE DE) MONOHYDRATE équivalant à TIOTROPIUM 18 microgrammes - SPIRIVA 18 microgrammes, poudre pour inhalation en gélule
 627	87	Voie nasale	TIXOCORTOL (PIVALATE DE) 1 g pour 100 g - PIVALONE 1 POUR CENT, suspension nasale
